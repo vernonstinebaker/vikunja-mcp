@@ -16,6 +16,7 @@ cp zig-out/bin/vikunja-mcp zig-out/bin/vikunja-mcp-riscv64
 
 echo ""
 echo "=== Deploying to orangepi:~/bin/ ==="
+ssh orangepi "rm -f ~/bin/vikunja-mcp"
 scp zig-out/bin/vikunja-mcp-riscv64 orangepi:~/bin/vikunja-mcp
 echo "    Deployed."
 
