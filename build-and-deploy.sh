@@ -1,14 +1,23 @@
 #!/bin/bash
-# build-and-deploy.sh — build vikunja-mcp for macOS (native) and OrangePi (riscv64),
-# then deploy binaries to ~/bin/ and orangepi:~/bin/.
+# build-and-deploy.sh — build vikunja-mcp for macOS (native) and riscv64 (remote),
+# then deploy binaries locally and to a remote host via scp.
+#
+# Environment variables (all optional):
+#   DEPLOY_HOST     — ssh host to deploy riscv64 binary to  (default: orangepi)
+#   DEPLOY_BIN_DIR  — bin directory on the remote host       (default: ~/bin)
+#   LOCAL_BIN_DIR   — bin directory on the local machine     (default: ~/bin)
 set -euo pipefail
 cd "$(dirname "$0")"
 
+DEPLOY_HOST=${DEPLOY_HOST:-orangepi}
+DEPLOY_BIN_DIR=${DEPLOY_BIN_DIR:-~/bin}
+LOCAL_BIN_DIR=${LOCAL_BIN_DIR:-~/bin}
+
 echo "=== Building native ($(uname -m)) ==="
 zig build -Doptimize=ReleaseSmall
-rm -f ~/bin/vikunja-mcp
-cp zig-out/bin/vikunja-mcp ~/bin/vikunja-mcp
-echo "    Installed: ~/bin/vikunja-mcp ($(du -h ~/bin/vikunja-mcp | cut -f1))"
+rm -f "${LOCAL_BIN_DIR}/vikunja-mcp"
+cp zig-out/bin/vikunja-mcp "${LOCAL_BIN_DIR}/vikunja-mcp"
+echo "    Installed: ${LOCAL_BIN_DIR}/vikunja-mcp ($(du -h "${LOCAL_BIN_DIR}/vikunja-mcp" | cut -f1))"
 
 echo ""
 echo "=== Building riscv64-linux-musl ==="
@@ -16,9 +25,9 @@ zig build -Dtarget=riscv64-linux-musl -Doptimize=ReleaseSmall
 cp zig-out/bin/vikunja-mcp zig-out/bin/vikunja-mcp-riscv64
 
 echo ""
-echo "=== Deploying to orangepi:~/bin/ ==="
-ssh orangepi "rm -f ~/bin/vikunja-mcp"
-scp zig-out/bin/vikunja-mcp-riscv64 orangepi:~/bin/vikunja-mcp
+echo "=== Deploying to ${DEPLOY_HOST}:${DEPLOY_BIN_DIR}/ ==="
+ssh "${DEPLOY_HOST}" "rm -f ${DEPLOY_BIN_DIR}/vikunja-mcp"
+scp zig-out/bin/vikunja-mcp-riscv64 "${DEPLOY_HOST}:${DEPLOY_BIN_DIR}/vikunja-mcp"
 echo "    Deployed."
 
 echo ""
