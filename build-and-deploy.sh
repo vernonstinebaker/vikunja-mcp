@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 
 echo "=== Building native ($(uname -m)) ==="
 zig build -Doptimize=ReleaseSmall
+rm -f ~/bin/vikunja-mcp
 cp zig-out/bin/vikunja-mcp ~/bin/vikunja-mcp
 echo "    Installed: ~/bin/vikunja-mcp ($(du -h ~/bin/vikunja-mcp | cut -f1))"
 
