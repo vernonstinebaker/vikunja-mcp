@@ -190,6 +190,7 @@ export VIKUNJA_TOKEN="tk_..."
 - Tasks are created under a **project** — each project must exist first
 - Moving tasks between buckets: use `POST /projects/{p}/views/{v}/buckets/{b}/tasks` with `{"task_id": N, "project_view_id": V}`
 - Or set `bucket_id` directly when creating a task with `PUT /projects/{id}/tasks`
+- **Listing tasks in a bucket/column** (e.g. "Doing"): the `/buckets/{b}/tasks` path only supports POST (for moves). Use `GET /tasks?project_id=...&filter=bucket_id%20%3D%20...` (project_id as top-level query param is required for the filter to work correctly; folding it into the filter string causes fallback to full project results). The `list_buckets` "count" fields may report 0 even when tasks are present in the UI. The new `vikunja_list_bucket_tasks` tool handles the correct query.
 
 ---
 
