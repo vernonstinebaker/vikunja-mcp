@@ -338,11 +338,16 @@ pub fn moveTaskToBucket(arena: std.mem.Allocator, client: *Client, project_id: i
 }
 
 /// List tasks in a specific Kanban bucket — returns raw JSON body.
-/// Uses GET /projects/{project}/views/{view}/buckets/{bucket}/tasks
-/// This is the reliable way to get exactly the tasks in one column (unlike global filter).
+/// Uses the proven query: /tasks?project_id=...&filter=bucket_id%20%3D%20... 
+/// (the /buckets/{b}/tasks endpoint only supports POST for moves; global filter with bucket_id
+/// works reliably only when project_id is passed as a top-level query param, not folded into the filter string).
+/// This is the reliable way to get exactly the tasks in one column like "Doing".
 pub fn listBucketTasks(arena: std.mem.Allocator, client: *Client, project_id: i64, view_id: i64, bucket_id: i64) ![]u8 {
-    var path_buf: [192]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/views/{}/buckets/{}/tasks", .{ project_id, view_id, bucket_id });
+    _ = view_id; // view_id is useful for context/moves but not required for this filtered task list
+    var path_buf: [256]u8 = undefined;
+    const filter = try std.fmt.allocPrint(arena, "bucket_id = {}", .{bucket_id});
+    const encoded = try encodeQueryComponent(arena, filter);
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks?project_id={}&per_page=100&filter={s}", .{ project_id, encoded });
     return client.get(arena, path);
 }
 
