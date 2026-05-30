@@ -11,19 +11,38 @@ A Model Context Protocol (MCP) server for Vikunja, written in Zig.
 - **Webhooks**: Create and manage project webhooks
 - **Sharing**: Public link sharing for projects
 
-## Building
+## Building & Deployment
 
 ```bash
 zig build
 ```
 
-## Running
+The project supports three primary deployment targets in this environment:
 
-Set environment variables and run:
+- **vdsmini / localhost** (macOS arm64) — native binary installed to `~/bin`
+- **radxa** (aarch64-linux-musl)
+- **orangepi** (riscv64-linux-musl)
+
+By default the helper script deploys to **all three** with no single host favored:
 
 ```bash
-export VIKUNJA_URL="https://your-vikunja-instance.com"
-export VIKUNJA_TOKEN="your-api-token"
+# Deploy everywhere (recommended default)
+bash build-and-deploy.sh
+
+# Deploy only to the two remotes
+DEPLOY_TARGETS=radxa,orangepi bash build-and-deploy.sh
+
+# Custom remote bin directory (use absolute paths on remotes)
+DEPLOY_BIN_DIR=/home/vds/bin bash build-and-deploy.sh
+```
+
+See `build-and-deploy.sh` for all supported environment variables.
+
+## Running (local development)
+
+```bash
+export VIKUNJA_URL="https://plan.agility.plus"
+export VIKUNJA_TOKEN="tk_..."
 
 ./zig-out/bin/vikunja-mcp
 ```

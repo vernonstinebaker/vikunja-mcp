@@ -1,9 +1,21 @@
 # Vikunja MCP Project Progress
 
+> **DEPRECATED / HISTORICAL**
+> 
+> This file was a temporary scratchpad during development.
+> 
+> **Current canonical documentation lives in:**
+> - `README.md` (in this repo) — build, run, tools, and deployment overview
+> - The WebDAV server at `http://orangepi:8080/docs/` (especially `vikunja-mcp-deployment.md` and `ai-agent-mcp-environment.md`) — living operational notes used by multiple agents
+> - `AGENTS.md` (root of the nullclaw repo) for agent-specific guidance
+>
+> **Please do not add new information here.** Relevant content has been (or should be) moved to the locations above.
+> This file may be deleted in the future.
+
 **Goal:** Build a Zig-based MCP server for Vikunja API  
 **Testing Instance:** plan.agility.plus (API v2.3.0)  
 **Zig Version:** 0.16.0  
-**Last Updated:** 2026-05-29
+**Last Updated:** 2026-05-29 (historical)
 
 ---
 
