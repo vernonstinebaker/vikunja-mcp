@@ -70,6 +70,7 @@ test "all expected task tools exist" {
         "vikunja_create_relation",
         "vikunja_delete_relation",
         "vikunja_move_task_to_bucket",
+        "vikunja_list_bucket_tasks",
     };
     for (expected) |name| {
         if (findTool(name) == null) return error.TestUnexpectedResult;

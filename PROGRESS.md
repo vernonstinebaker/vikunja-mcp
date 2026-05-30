@@ -54,6 +54,7 @@
 - `vikunja_create_relation` - Create a relation between tasks
 - `vikunja_delete_relation` - Delete a relation between tasks
 - `vikunja_move_task_to_bucket` - Move a task to a specific Kanban bucket
+- `vikunja_list_bucket_tasks` - List tasks in a specific Kanban bucket/column (reliable alternative to filter-based queries for columns like "Doing")
 
 ### Labels & Filters
 - `vikunja_list_labels` - List all labels

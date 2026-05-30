@@ -337,6 +337,15 @@ pub fn moveTaskToBucket(arena: std.mem.Allocator, client: *Client, project_id: i
     return client.post(arena, path, body);
 }
 
+/// List tasks in a specific Kanban bucket — returns raw JSON body.
+/// Uses GET /projects/{project}/views/{view}/buckets/{bucket}/tasks
+/// This is the reliable way to get exactly the tasks in one column (unlike global filter).
+pub fn listBucketTasks(arena: std.mem.Allocator, client: *Client, project_id: i64, view_id: i64, bucket_id: i64) ![]u8 {
+    var path_buf: [192]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/views/{}/buckets/{}/tasks", .{ project_id, view_id, bucket_id });
+    return client.get(arena, path);
+}
+
 /// Delete a relation between two tasks
 pub fn deleteRelation(arena: std.mem.Allocator, client: *Client, task_id: i64, other_task_id: i64, kind: RelationKind) !void {
     const path = try std.fmt.allocPrint(arena, "/tasks/{}/relations/{s}/{}", .{ task_id, @tagName(kind), other_task_id });
@@ -492,6 +501,14 @@ pub const tools = [_]mcp.Server.Tool{
         ,
         .handler = handleMoveTaskToBucket,
     },
+    .{
+        .name = "vikunja_list_bucket_tasks",
+        .description = "List all tasks currently in a specific Kanban bucket (column). This is the reliable way to get exactly the tasks in one column such as 'Doing'.",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer","description":"The project ID"},"view_id":{"type":"integer","description":"The Kanban view ID"},"bucket_id":{"type":"integer","description":"The bucket/column ID"}},"required":["project_id","view_id","bucket_id"]}
+        ,
+        .handler = handleListBucketTasks,
+    },
 };
 
 // ============================================================================
@@ -612,6 +629,13 @@ fn handleMoveTaskToBucket(arena: std.mem.Allocator, client: *Client, params: jso
     const task_id = intParam(params, "task_id") orelse return error.MissingParam;
     const project_view_id = intParam(params, "project_view_id") orelse return error.MissingParam;
     return moveTaskToBucket(arena, client, project_id, view_id, bucket_id, task_id, project_view_id);
+}
+
+fn handleListBucketTasks(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
+    const bucket_id = intParam(params, "bucket_id") orelse return error.MissingParam;
+    return listBucketTasks(arena, client, project_id, view_id, bucket_id);
 }
 
 fn relationKindFromString(s: []const u8) ?RelationKind {
@@ -754,4 +778,18 @@ test "vikunja_create_task tool has bucket_id parameter" {
         }
     }
     return error.TestUnexpectedResult;
+}
+
+test "vikunja_list_bucket_tasks tool exists with correct schema" {
+    var found = false;
+    for (tools) |tool| {
+        if (std.mem.eql(u8, tool.name, "vikunja_list_bucket_tasks")) {
+            found = true;
+            try std.testing.expect(std.mem.indexOf(u8, tool.input_schema, "project_id") != null);
+            try std.testing.expect(std.mem.indexOf(u8, tool.input_schema, "view_id") != null);
+            try std.testing.expect(std.mem.indexOf(u8, tool.input_schema, "bucket_id") != null);
+            break;
+        }
+    }
+    try std.testing.expect(found);
 }

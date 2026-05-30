@@ -52,6 +52,7 @@ export VIKUNJA_TOKEN="your-api-token"
 - `vikunja_complete_task` - Mark task as done
 - `vikunja_add_comment` - Add comment to task
 - `vikunja_move_task_to_bucket` - Move a task to a specific Kanban bucket (column)
+- `vikunja_list_bucket_tasks` - List tasks in a specific Kanban bucket/column (reliable, uses the direct bucket tasks endpoint)
 
 ### Labels
 - `vikunja_list_labels` - List all labels
