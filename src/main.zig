@@ -6,30 +6,32 @@ pub const std_options: std.Options = .{
     .log_level = .info,
 };
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+pub fn main(init: std.process.Init) !void {
+    const allocator = std.heap.smp_allocator;
+    const io = init.io;
 
-    // Get configuration from environment
-    const base_url = std.process.getEnvVarOwned(allocator, "VIKUNJA_URL") catch {
-        std.log.err("VIKUNJA_URL environment variable not set", .{});
+    var stderr_buf: [256]u8 = undefined;
+    var stderr_writer = std.Io.File.stderr().writer(io, &stderr_buf);
+    const stderr = &stderr_writer.interface;
+
+    const base_url = init.environ_map.get("VIKUNJA_URL") orelse {
+        try stderr.writeAll("VIKUNJA_URL environment variable not set\n");
+        try stderr.flush();
         return error.MissingEnvVar;
     };
-    defer allocator.free(base_url);
 
-    const token = std.process.getEnvVarOwned(allocator, "VIKUNJA_TOKEN") catch {
-        std.log.err("VIKUNJA_TOKEN environment variable not set", .{});
+    const token = init.environ_map.get("VIKUNJA_TOKEN") orelse {
+        try stderr.writeAll("VIKUNJA_TOKEN environment variable not set\n");
+        try stderr.flush();
         return error.MissingEnvVar;
     };
-    defer allocator.free(token);
 
     // Start MCP server
     var server = try mcp.Server.init(allocator, base_url, token);
     defer server.deinit();
 
     try server.registerTools(endpoints.all_tools);
-    try server.run();
+    try server.run(io);
 }
 
 // ============================================================================

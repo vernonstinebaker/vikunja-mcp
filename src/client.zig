@@ -9,19 +9,17 @@ pub const Client = struct {
     allocator: std.mem.Allocator,
     base_url: []const u8,
     token: []const u8,
-    http_client: std.http.Client,
 
     pub fn init(allocator: std.mem.Allocator, base_url: []const u8, token: []const u8) Client {
         return .{
             .allocator = allocator,
             .base_url = base_url,
             .token = token,
-            .http_client = .{ .allocator = allocator },
         };
     }
 
     pub fn deinit(self: *Client) void {
-        self.http_client.deinit();
+        _ = self;
     }
 
     /// GET /api/v1{path} → caller-owned body (allocated with `alloc`)
@@ -50,6 +48,12 @@ pub const Client = struct {
         const url = try std.fmt.allocPrint(self.allocator, "{s}/api/v1{s}", .{ self.base_url, path });
         defer self.allocator.free(url);
 
+        var threaded = std.Io.Threaded.init(self.allocator, .{});
+        defer threaded.deinit();
+
+        var http_client: std.http.Client = .{ .allocator = self.allocator, .io = threaded.io() };
+        defer http_client.deinit();
+
         // Stack-allocated auth header avoids a heap allocation.
         var auth_buf: [512]u8 = undefined;
         const auth_header = try std.fmt.bufPrint(&auth_buf, "Bearer {s}", .{self.token});
@@ -58,7 +62,7 @@ pub const Client = struct {
         var aw: std.Io.Writer.Allocating = .init(alloc);
         defer aw.deinit();
 
-        const result = try self.http_client.fetch(.{
+        const result = try http_client.fetch(.{
             .location = .{ .url = url },
             .method = method,
             .payload = body,

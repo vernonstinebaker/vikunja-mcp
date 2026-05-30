@@ -40,33 +40,54 @@ pub const Server = struct {
         try self.tools.appendSlice(self.allocator, tools);
     }
 
+    fn readMessageLine(allocator: std.mem.Allocator, reader: *std.Io.Reader) !?[]u8 {
+        var line: std.ArrayListUnmanaged(u8) = .empty;
+        errdefer line.deinit(allocator);
+
+        while (true) {
+            const byte = reader.takeByte() catch |err| switch (err) {
+                error.EndOfStream => {
+                    if (line.items.len == 0) return null;
+                    return try line.toOwnedSlice(allocator);
+                },
+                else => return err,
+            };
+            if (byte == '\n') return try line.toOwnedSlice(allocator);
+            try line.append(allocator, byte);
+        }
+    }
+
     /// Run until EOF on stdin.
-    pub fn run(self: *Server) !void {
-        // 64 KB read buffer for stdin — sufficient for large JSON-RPC messages.
-        var stdin_buf: [65536]u8 = undefined;
-        var stdin_file_reader = std.fs.File.stdin().readerStreaming(&stdin_buf);
-        const stdin_reader = &stdin_file_reader.interface;
+    pub fn run(self: *Server, io: std.Io) !void {
+        var stdin_buf: [4096]u8 = undefined;
+        var stdin_reader = std.Io.File.stdin().reader(io, &stdin_buf);
+        const stdin = &stdin_reader.interface;
 
-        // 4 KB write buffer for stdout.
         var stdout_buf: [4096]u8 = undefined;
-        var stdout_file_writer = std.fs.File.stdout().writerStreaming(&stdout_buf);
-        const stdout_writer = &stdout_file_writer.interface;
+        var stdout_writer = std.Io.File.stdout().writer(io, &stdout_buf);
+        const stdout = &stdout_writer.interface;
 
-        while (try stdin_reader.takeDelimiter('\n')) |line| {
+        while (true) {
+            const line = try readMessageLine(self.allocator, stdin) orelse break;
+            defer self.allocator.free(line);
+
+            const trimmed = std.mem.trim(u8, line, " \t\r\n");
+            if (trimmed.len == 0) continue;
+
             // Each message gets its own arena; freed after the response is sent.
             var arena = std.heap.ArenaAllocator.init(self.allocator);
             defer arena.deinit();
             const aa = arena.allocator();
 
-            const response = self.handleMessage(aa, line) catch |err| blk: {
+            const response = self.handleMessage(aa, trimmed) catch |err| blk: {
                 std.log.err("handleMessage error: {}", .{err});
                 break :blk null;
             };
 
             if (response) |r| {
-                try stdout_writer.writeAll(r);
-                try stdout_writer.writeByte('\n');
-                try stdout_writer.flush();
+                try stdout.writeAll(r);
+                try stdout.writeAll("\n");
+                try stdout.flush();
             }
         }
     }
@@ -74,8 +95,7 @@ pub const Server = struct {
     /// Handle one JSON-RPC message. Returns arena-owned response string or null
     /// for notifications (no id) or unparseable input.
     fn handleMessage(self: *Server, arena: std.mem.Allocator, line: []const u8) !?[]const u8 {
-        const parsed = std.json.parseFromSlice(std.json.Value, arena, line, .{}) catch |err| {
-            std.log.err("JSON parse error: {}", .{err});
+        const parsed = std.json.parseFromSlice(std.json.Value, arena, line, .{}) catch {
             // Per JSON-RPC 2.0 §5: parse errors should return -32700 with id=null.
             return try std.fmt.allocPrint(arena,
                 \\{{"jsonrpc":"2.0","id":null,"error":{{"code":-32700,"message":"Parse error"}}}}
@@ -126,24 +146,22 @@ pub const Server = struct {
     }
 
     fn handleToolsList(self: *Server, arena: std.mem.Allocator, id: []const u8) ![]const u8 {
-        var buf: std.ArrayList(u8) = .empty;
-        const w = buf.writer(arena);
-
-        try w.print("{{\"jsonrpc\":\"2.0\",\"id\":{s},\"result\":{{\"tools\":[", .{id});
-
+        // Build tools JSON array
+        var tools_json: std.ArrayList(u8) = .empty;
         for (self.tools.items, 0..) |tool, i| {
-            if (i > 0) try w.writeByte(',');
-            // description may contain quotes — JSON-encode it safely.
+            if (i > 0) try tools_json.append(arena, ',');
             const desc_json = try std.json.Stringify.valueAlloc(arena, tool.description, .{});
-
-            try w.print(
+            const entry = try std.fmt.allocPrint(arena,
                 "{{\"name\":\"{s}\",\"description\":{s},\"inputSchema\":{s}}}",
                 .{ tool.name, desc_json, tool.input_schema },
             );
+            try tools_json.appendSlice(arena, entry);
         }
+        const tools_str = try tools_json.toOwnedSlice(arena);
 
-        try w.writeAll("]}}");
-        return buf.toOwnedSlice(arena);
+        return std.fmt.allocPrint(arena,
+            \\{{"jsonrpc":"2.0","id":{s},"result":{{"tools":[{s}]}}}}
+        , .{ id, tools_str });
     }
 
     fn handleToolCall(self: *Server, arena: std.mem.Allocator, id: []const u8, params: std.json.Value) ![]const u8 {
@@ -238,4 +256,78 @@ test "jsonEscapeString handles special characters" {
 
     const result = try jsonEscapeString(arena.allocator(), "say \"hello\"");
     try std.testing.expect(std.mem.indexOf(u8, result, "\\\"") != null);
+}
+
+test "handleMessage returns null for notifications (no id)" {
+    const allocator = std.testing.allocator;
+    var server = try Server.init(allocator, "https://example.com", "test-token");
+    defer server.deinit();
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const result = try server.handleMessage(arena.allocator(),
+        \\{"jsonrpc":"2.0","method":"initialized"}
+    );
+    try std.testing.expect(result == null);
+}
+
+test "handleMessage returns error for unknown method" {
+    const allocator = std.testing.allocator;
+    var server = try Server.init(allocator, "https://example.com", "test-token");
+    defer server.deinit();
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const result = try server.handleMessage(arena.allocator(),
+        \\{"jsonrpc":"2.0","id":1,"method":"bogus/method"}
+    );
+    try std.testing.expect(result != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.?, "-32601") != null);
+}
+
+test "handleMessage returns error for unknown tool" {
+    const allocator = std.testing.allocator;
+    var server = try Server.init(allocator, "https://example.com", "test-token");
+    defer server.deinit();
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const result = try server.handleMessage(arena.allocator(),
+        \\{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nonexistent_tool","arguments":{}}}
+    );
+    try std.testing.expect(result != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.?, "Tool not found") != null);
+}
+
+test "handleMessage returns error for invalid JSON" {
+    const allocator = std.testing.allocator;
+    var server = try Server.init(allocator, "https://example.com", "test-token");
+    defer server.deinit();
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    // Invalid JSON should produce a -32700 parse error response
+    const result = try server.handleMessage(arena.allocator(), "not json at all");
+    const r = result orelse return error.TestUnexpectedResult;
+    try std.testing.expect(std.mem.indexOf(u8, r, "-32700") != null);
+}
+
+test "tools/list returns valid response" {
+    const allocator = std.testing.allocator;
+    var server = try Server.init(allocator, "https://example.com", "test-token");
+    defer server.deinit();
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const result = try server.handleMessage(arena.allocator(),
+        \\{"jsonrpc":"2.0","id":1,"method":"tools/list"}
+    );
+    // Result should not be null and should be a non-empty string
+    const r = result orelse return error.TestUnexpectedResult;
+    try std.testing.expect(r.len > 0);
 }
