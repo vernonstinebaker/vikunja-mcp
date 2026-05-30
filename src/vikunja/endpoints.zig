@@ -105,6 +105,7 @@ test "all expected label tools exist" {
         "vikunja_delete_label",
         "vikunja_add_label_to_task",
         "vikunja_list_filters",
+        "vikunja_get_filter",
     };
     for (expected) |name| {
         if (findTool(name) == null) return error.TestUnexpectedResult;

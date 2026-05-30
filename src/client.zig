@@ -77,7 +77,12 @@ pub const Client = struct {
         const status = @intFromEnum(result.status);
         if (status >= 400) {
             std.log.err("Vikunja API {s} {s} -> {d}: {s}", .{ @tagName(method), path, status, aw.written() });
-            return error.ApiError;
+            return switch (status) {
+                403 => error.Forbidden,
+                404 => error.NotFound,
+                405 => error.MethodNotAllowed,
+                else => error.ApiError,
+            };
         }
 
         // Transfer ownership to the caller.

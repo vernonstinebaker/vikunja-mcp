@@ -4,6 +4,21 @@ const mcp = @import("mcp");
 const Client = http.Client;
 const json = std.json;
 
+fn encodeQueryComponent(arena: std.mem.Allocator, raw: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var aw: std.Io.Writer.Allocating = .fromArrayList(arena, &out);
+    errdefer aw.deinit();
+    try std.Uri.Component.formatQuery(.{ .raw = raw }, &aw.writer);
+    return aw.toOwnedSlice();
+}
+
+fn combineProjectFilter(arena: std.mem.Allocator, project_id: i64, filter: ?[]const u8) ![]const u8 {
+    if (filter) |f| {
+        return std.fmt.allocPrint(arena, "project_id = {} && ({s})", .{ project_id, f });
+    }
+    return std.fmt.allocPrint(arena, "project_id = {}", .{project_id});
+}
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -133,16 +148,15 @@ const PAGE_SIZE = 50;
 pub fn listTasks(arena: std.mem.Allocator, client: *Client, filter: ?[]const u8) ![]u8 {
     var all: std.ArrayList(u8) = .empty;
     var aw: std.Io.Writer.Allocating = .fromArrayList(arena, &all);
-    defer all = aw.toArrayList();
     const w = &aw.writer;
     try w.writeByte('[');
     var page: u32 = 1;
     var total: usize = 0;
     while (true) {
-        const path = if (filter) |f|
-            try std.fmt.allocPrint(arena, "/tasks?page={}&per_page={}&filter={s}", .{ page, PAGE_SIZE, f })
-        else
-            try std.fmt.allocPrint(arena, "/tasks?page={}&per_page={}", .{ page, PAGE_SIZE });
+        const path = if (filter) |f| blk: {
+            const encoded = try encodeQueryComponent(arena, f);
+            break :blk try std.fmt.allocPrint(arena, "/tasks?page={}&per_page={}&filter={s}", .{ page, PAGE_SIZE, encoded });
+        } else try std.fmt.allocPrint(arena, "/tasks?page={}&per_page={}", .{ page, PAGE_SIZE });
 
         const body = try client.get(arena, path);
 
@@ -174,7 +188,7 @@ pub fn listTasks(arena: std.mem.Allocator, client: *Client, filter: ?[]const u8)
         page += 1;
     }
     try w.writeByte(']');
-    return all.toOwnedSlice(arena);
+    return aw.toOwnedSlice();
 }
 
 /// Count all tasks matching an optional filter, paginating through all pages.
@@ -183,10 +197,10 @@ pub fn countTasks(arena: std.mem.Allocator, client: *Client, filter: ?[]const u8
     var page: u32 = 1;
     var total: usize = 0;
     while (true) {
-        const path = if (filter) |f|
-            try std.fmt.allocPrint(arena, "/tasks?page={}&per_page={}&filter={s}", .{ page, PAGE_SIZE, f })
-        else
-            try std.fmt.allocPrint(arena, "/tasks?page={}&per_page={}", .{ page, PAGE_SIZE });
+        const path = if (filter) |f| blk: {
+            const encoded = try encodeQueryComponent(arena, f);
+            break :blk try std.fmt.allocPrint(arena, "/tasks?page={}&per_page={}&filter={s}", .{ page, PAGE_SIZE, encoded });
+        } else try std.fmt.allocPrint(arena, "/tasks?page={}&per_page={}", .{ page, PAGE_SIZE });
 
         const body = try client.get(arena, path);
         const trimmed = std.mem.trim(u8, body, " \t\r\n");
@@ -215,74 +229,15 @@ pub fn countTasks(arena: std.mem.Allocator, client: *Client, filter: ?[]const u8
 /// Count tasks in a project, paginating through all pages.
 /// Returns the total count as a usize.
 pub fn countProjectTasks(arena: std.mem.Allocator, client: *Client, project_id: i64) !usize {
-    var page: u32 = 1;
-    var total: usize = 0;
-    while (true) {
-        const path = try std.fmt.allocPrint(arena, "/projects/{}/tasks?page={}&per_page={}", .{ project_id, page, PAGE_SIZE });
-        const body = try client.get(arena, path);
-        const trimmed = std.mem.trim(u8, body, " \t\r\n");
-        if (trimmed.len < 2) break;
-        const inner = trimmed[1 .. trimmed.len - 1];
-        const stripped = std.mem.trim(u8, inner, " \t\r\n");
-        if (stripped.len == 0) break;
-
-        var item_count: usize = 0;
-        var depth: usize = 0;
-        for (stripped) |c| {
-            if (c == '{') {
-                if (depth == 0) item_count += 1;
-                depth += 1;
-            } else if (c == '}') {
-                if (depth > 0) depth -= 1;
-            }
-        }
-        total += item_count;
-        if (item_count < PAGE_SIZE) break;
-        page += 1;
-    }
-    return total;
+    const filter = try combineProjectFilter(arena, project_id, null);
+    return countTasks(arena, client, filter);
 }
 
 /// List tasks in a project, paginating through all pages.
 /// Returns a JSON array string combining all pages.
 pub fn listProjectTasks(arena: std.mem.Allocator, client: *Client, project_id: i64, _: ?u32) ![]u8 {
-    var all: std.ArrayList(u8) = .empty;
-    var aw: std.Io.Writer.Allocating = .fromArrayList(arena, &all);
-    defer all = aw.toArrayList();
-    const w = &aw.writer;
-    try w.writeByte('[');
-    var page: u32 = 1;
-    var total: usize = 0;
-    while (true) {
-        const path = try std.fmt.allocPrint(arena, "/projects/{}/tasks?page={}&per_page={}", .{ project_id, page, PAGE_SIZE });
-        const body = try client.get(arena, path);
-
-        const trimmed = std.mem.trim(u8, body, " \t\r\n");
-        if (trimmed.len < 2) break;
-        const inner = trimmed[1 .. trimmed.len - 1];
-        const stripped = std.mem.trim(u8, inner, " \t\r\n");
-        if (stripped.len == 0) break;
-
-        var item_count: usize = 0;
-        var depth: usize = 0;
-        for (stripped) |c| {
-            if (c == '{') {
-                if (depth == 0) item_count += 1;
-                depth += 1;
-            } else if (c == '}') {
-                if (depth > 0) depth -= 1;
-            }
-        }
-
-        if (total > 0) try w.writeByte(',');
-        try w.writeAll(stripped);
-        total += item_count;
-
-        if (item_count < PAGE_SIZE) break;
-        page += 1;
-    }
-    try w.writeByte(']');
-    return all.toOwnedSlice(arena);
+    const filter = try combineProjectFilter(arena, project_id, null);
+    return listTasks(arena, client, filter);
 }
 
 /// Get a single task — returns raw JSON body
@@ -335,9 +290,16 @@ pub fn addComment(arena: std.mem.Allocator, client: *Client, task_id: i64, comme
 
 /// List assignees for a task — returns raw JSON body
 pub fn listAssignees(arena: std.mem.Allocator, client: *Client, task_id: i64) ![]u8 {
-    var path_buf: [64]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/assignees", .{task_id});
-    return client.get(arena, path);
+    const task = try getTask(arena, client, task_id);
+    const parsed = try std.json.parseFromSlice(json.Value, arena, task, .{});
+    if (parsed.value != .object) return error.InvalidResponse;
+
+    const assignees = parsed.value.object.get("assignees") orelse return arena.dupe(u8, "[]");
+    return switch (assignees) {
+        .null => arena.dupe(u8, "[]"),
+        .array => std.json.Stringify.valueAlloc(arena, assignees, .{}),
+        else => error.InvalidResponse,
+    };
 }
 
 /// Assign a user to a task — returns raw JSON body
@@ -540,7 +502,7 @@ fn handleCountTasks(arena: std.mem.Allocator, client: *Client, params: json.Valu
     const project_id = intParam(params, "project_id");
     const filter = strParam(params, "filter");
     const n = if (project_id) |pid|
-        try countProjectTasks(arena, client, pid)
+        try countTasks(arena, client, try combineProjectFilter(arena, pid, filter))
     else
         try countTasks(arena, client, filter);
     return std.fmt.allocPrint(arena, "{}", .{n});
@@ -550,7 +512,7 @@ fn handleListTasks(arena: std.mem.Allocator, client: *Client, params: json.Value
     const project_id = intParam(params, "project_id");
     const filter = strParam(params, "filter");
     if (project_id) |pid| {
-        return listProjectTasks(arena, client, pid, null);
+        return listTasks(arena, client, try combineProjectFilter(arena, pid, filter));
     }
     return listTasks(arena, client, filter);
 }

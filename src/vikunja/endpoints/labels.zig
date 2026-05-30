@@ -125,15 +125,104 @@ pub fn removeLabelFromTask(arena: std.mem.Allocator, client: *Client, task_id: i
 // API Functions - Filters
 // ============================================================================
 
-/// List all saved filters — returns raw JSON body
-pub fn listFilters(arena: std.mem.Allocator, client: *Client) ![]u8 {
-    return client.get(arena, "/filters");
-}
-
 /// Create a saved filter — returns raw JSON body
 pub fn createFilter(arena: std.mem.Allocator, client: *Client, filter: FilterCreate) ![]u8 {
     const body = try std.json.Stringify.valueAlloc(arena, filter, .{});
     return client.put(arena, "/filters", body);
+}
+
+/// List saved filters. Prefer the direct endpoint, but fall back to documented
+/// pseudo-project discovery for instances where the collection route is blocked.
+pub fn listFilters(arena: std.mem.Allocator, client: *Client) ![]u8 {
+    return client.get(arena, "/filters") catch |err| switch (err) {
+        error.MethodNotAllowed, error.Forbidden => listFiltersFromPseudoProjects(arena, client),
+        else => err,
+    };
+}
+
+/// Get a saved filter by ID — returns raw JSON body
+pub fn getFilter(arena: std.mem.Allocator, client: *Client, id: i64) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/filters/{}", .{id});
+    return client.get(arena, path) catch |err| switch (err) {
+        error.NotFound, error.MethodNotAllowed, error.Forbidden => getFilterFromPseudoProject(arena, client, id),
+        else => err,
+    };
+}
+
+fn listFiltersFromPseudoProjects(arena: std.mem.Allocator, client: *Client) ![]u8 {
+    const projects_body = try client.get(arena, "/projects");
+    const parsed = try std.json.parseFromSlice(json.Value, arena, projects_body, .{});
+    if (parsed.value != .array) return error.InvalidResponse;
+
+    var filters: std.ArrayList(u8) = .empty;
+    var aw: std.Io.Writer.Allocating = .fromArrayList(arena, &filters);
+    const w = &aw.writer;
+    try w.writeByte('[');
+
+    var wrote_any = false;
+    for (parsed.value.array.items) |project| {
+        if (project != .object) continue;
+        const project_id = project.object.get("id") orelse continue;
+        if (project_id != .integer or project_id.integer >= 0) continue;
+
+        if (wrote_any) try w.writeByte(',');
+        wrote_any = true;
+
+        const title = switch (project.object.get("title") orelse .null) {
+            .string => |s| s,
+            else => "",
+        };
+        const description = switch (project.object.get("description") orelse .null) {
+            .string => |s| s,
+            else => "",
+        };
+
+        try w.print(
+            "{{\"id\":{},\"title\":{s},\"description\":{s},\"filters\":null}}",
+            .{
+                -project_id.integer,
+                try std.json.Stringify.valueAlloc(arena, title, .{}),
+                try std.json.Stringify.valueAlloc(arena, description, .{}),
+            },
+        );
+    }
+
+    try w.writeByte(']');
+    return aw.toOwnedSlice();
+}
+
+fn getFilterFromPseudoProject(arena: std.mem.Allocator, client: *Client, id: i64) ![]u8 {
+    const projects_body = try client.get(arena, "/projects");
+    const parsed = try std.json.parseFromSlice(json.Value, arena, projects_body, .{});
+    if (parsed.value != .array) return error.InvalidResponse;
+
+    for (parsed.value.array.items) |project| {
+        if (project != .object) continue;
+        const project_id = project.object.get("id") orelse continue;
+        if (project_id != .integer) continue;
+        if (project_id.integer != -id) continue;
+
+        const title = switch (project.object.get("title") orelse .null) {
+            .string => |s| s,
+            else => "",
+        };
+        const description = switch (project.object.get("description") orelse .null) {
+            .string => |s| s,
+            else => "",
+        };
+
+        return std.fmt.allocPrint(arena,
+            "{{\"id\":{},\"title\":{s},\"description\":{s},\"filters\":null}}",
+            .{
+                id,
+                try std.json.Stringify.valueAlloc(arena, title, .{}),
+                try std.json.Stringify.valueAlloc(arena, description, .{}),
+            },
+        );
+    }
+
+    return error.FilterNotFound;
 }
 
 /// Delete a saved filter
@@ -188,9 +277,17 @@ pub const tools = [_]mcp.Server.Tool{
     },
     .{
         .name = "vikunja_list_filters",
-        .description = "List all saved filters",
+        .description = "List saved filters. Falls back to saved-filter pseudo-project discovery when needed.",
         .input_schema = "{}",
         .handler = handleListFilters,
+    },
+    .{
+        .name = "vikunja_get_filter",
+        .description = "Get a saved filter by ID",
+        .input_schema =
+        \\{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}
+        ,
+        .handler = handleGetFilter,
     },
     .{
         .name = "vikunja_delete_filter",
@@ -231,6 +328,11 @@ fn handleAddLabelToTask(arena: std.mem.Allocator, client: *Client, params: json.
     const task_id = intParam(params, "task_id") orelse return error.MissingParam;
     const label_id = intParam(params, "label_id") orelse return error.MissingParam;
     return addLabelToTask(arena, client, task_id, label_id);
+}
+
+fn handleGetFilter(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const id = intParam(params, "id") orelse return error.MissingParam;
+    return getFilter(arena, client, id);
 }
 
 fn handleListFilters(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
