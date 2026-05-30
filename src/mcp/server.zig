@@ -67,6 +67,10 @@ pub const Server = struct {
         var stdout_writer = std.Io.File.stdout().writer(io, &stdout_buf);
         const stdout = &stdout_writer.interface;
 
+        try self.runLoop(stdin, stdout);
+    }
+
+    pub fn runLoop(self: *Server, stdin: *std.Io.Reader, stdout: *std.Io.Writer) !void {
         while (true) {
             const line = try readMessageLine(self.allocator, stdin) orelse break;
             defer self.allocator.free(line);

@@ -51,6 +51,7 @@ export VIKUNJA_TOKEN="your-api-token"
 - `vikunja_delete_task` - Delete a task
 - `vikunja_complete_task` - Mark task as done
 - `vikunja_add_comment` - Add comment to task
+- `vikunja_move_task_to_bucket` - Move a task to a specific Kanban bucket (column)
 
 ### Labels
 - `vikunja_list_labels` - List all labels

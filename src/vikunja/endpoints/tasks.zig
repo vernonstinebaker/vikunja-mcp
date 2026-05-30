@@ -132,7 +132,9 @@ const PAGE_SIZE = 50;
 /// Returns a JSON array string combining all pages.
 pub fn listTasks(arena: std.mem.Allocator, client: *Client, filter: ?[]const u8) ![]u8 {
     var all: std.ArrayList(u8) = .empty;
-    const w = all.writer(arena);
+    var aw: std.Io.Writer.Allocating = .fromArrayList(arena, &all);
+    defer all = aw.toArrayList();
+    const w = &aw.writer;
     try w.writeByte('[');
     var page: u32 = 1;
     var total: usize = 0;
@@ -245,7 +247,9 @@ pub fn countProjectTasks(arena: std.mem.Allocator, client: *Client, project_id: 
 /// Returns a JSON array string combining all pages.
 pub fn listProjectTasks(arena: std.mem.Allocator, client: *Client, project_id: i64, _: ?u32) ![]u8 {
     var all: std.ArrayList(u8) = .empty;
-    const w = all.writer(arena);
+    var aw: std.Io.Writer.Allocating = .fromArrayList(arena, &all);
+    defer all = aw.toArrayList();
+    const w = &aw.writer;
     try w.writeByte('[');
     var page: u32 = 1;
     var total: usize = 0;
@@ -352,6 +356,25 @@ pub fn unassignTask(arena: std.mem.Allocator, client: *Client, task_id: i64, use
     try client.delete(arena, path);
 }
 
+/// Request body for moving a task to a bucket
+pub const TaskBucket = struct {
+    task_id: i64,
+    project_view_id: i64,
+};
+
+/// Move a task to a different bucket — returns raw JSON body.
+/// Uses POST /projects/{project}/views/{view}/buckets/{bucket}/tasks
+pub fn moveTaskToBucket(arena: std.mem.Allocator, client: *Client, project_id: i64, view_id: i64, bucket_id: i64, task_id: i64, project_view_id: i64) ![]u8 {
+    var path_buf: [192]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/views/{}/buckets/{}/tasks", .{ project_id, view_id, bucket_id });
+    const req: TaskBucket = .{
+        .task_id = task_id,
+        .project_view_id = project_view_id,
+    };
+    const body = try std.json.Stringify.valueAlloc(arena, req, .{});
+    return client.post(arena, path, body);
+}
+
 /// Delete a relation between two tasks
 pub fn deleteRelation(arena: std.mem.Allocator, client: *Client, task_id: i64, other_task_id: i64, kind: RelationKind) !void {
     const path = try std.fmt.allocPrint(arena, "/tasks/{}/relations/{s}/{}", .{ task_id, @tagName(kind), other_task_id });
@@ -413,9 +436,9 @@ pub const tools = [_]mcp.Server.Tool{
     },
     .{
         .name = "vikunja_create_task",
-        .description = "Create a new task in a project",
+        .description = "Create a new task in a project. Optionally specify a bucket_id to place it directly into a Kanban column.",
         .input_schema =
-        \\{"type":"object","properties":{"title":{"type":"string"},"project_id":{"type":"integer"},"description":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":5},"due_date":{"type":"string","description":"RFC3339 datetime"}},"required":["title","project_id"]}
+        \\{"type":"object","properties":{"title":{"type":"string"},"project_id":{"type":"integer"},"description":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":5},"due_date":{"type":"string","description":"RFC3339 datetime"},"bucket_id":{"type":"integer","description":"Bucket ID to place the task in (for Kanban views)"}},"required":["title","project_id"]}
         ,
         .handler = handleCreateTask,
     },
@@ -499,6 +522,14 @@ pub const tools = [_]mcp.Server.Tool{
         ,
         .handler = handleDeleteRelation,
     },
+    .{
+        .name = "vikunja_move_task_to_bucket",
+        .description = "Move a task to a specific bucket (column) in a Kanban view. The task will appear in the target bucket.",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer","description":"The project ID"},"view_id":{"type":"integer","description":"The Kanban view ID"},"bucket_id":{"type":"integer","description":"The target bucket ID to move the task into"},"task_id":{"type":"integer","description":"The task ID to move"},"project_view_id":{"type":"integer","description":"The project view ID (usually same as view_id)"}},"required":["project_id","view_id","bucket_id","task_id","project_view_id"]}
+        ,
+        .handler = handleMoveTaskToBucket,
+    },
 };
 
 // ============================================================================
@@ -538,6 +569,7 @@ fn handleCreateTask(arena: std.mem.Allocator, client: *Client, params: json.Valu
         .description = strParam(params, "description"),
         .priority = if (intParam(params, "priority")) |p| @intCast(p) else null,
         .due_date = strParam(params, "due_date"),
+        .bucket_id = intParam(params, "bucket_id"),
     };
     return createTask(arena, client, req);
 }
@@ -611,6 +643,15 @@ fn handleDeleteRelation(arena: std.mem.Allocator, client: *Client, params: json.
     return arena.dupe(u8, "true");
 }
 
+fn handleMoveTaskToBucket(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
+    const bucket_id = intParam(params, "bucket_id") orelse return error.MissingParam;
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const project_view_id = intParam(params, "project_view_id") orelse return error.MissingParam;
+    return moveTaskToBucket(arena, client, project_id, view_id, bucket_id, task_id, project_view_id);
+}
+
 fn relationKindFromString(s: []const u8) ?RelationKind {
     inline for (@typeInfo(RelationKind).@"enum".fields) |f| {
         if (std.mem.eql(u8, s, f.name)) return @enumFromInt(f.value);
@@ -680,4 +721,75 @@ test "Priority enum values" {
 test "RelationKind enum tags" {
     try std.testing.expectEqualStrings("subtask", @tagName(RelationKind.subtask));
     try std.testing.expectEqualStrings("blocking", @tagName(RelationKind.blocking));
+}
+
+test "TaskCreate with bucket_id serializes correctly" {
+    const allocator = std.testing.allocator;
+    const task: TaskCreate = .{
+        .title = "Task in Doing",
+        .project_id = 4,
+        .bucket_id = 11,
+    };
+
+    const json_str = try std.json.Stringify.valueAlloc(allocator, task, .{});
+    defer allocator.free(json_str);
+
+    try std.testing.expect(std.mem.indexOf(u8, json_str, "Task in Doing") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json_str, "\"project_id\":4") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json_str, "\"bucket_id\":11") != null);
+}
+
+test "TaskCreate without bucket_id includes null" {
+    const allocator = std.testing.allocator;
+    const task: TaskCreate = .{
+        .title = "Task without bucket",
+        .project_id = 1,
+    };
+
+    const json_str = try std.json.Stringify.valueAlloc(allocator, task, .{});
+    defer allocator.free(json_str);
+
+    // Zig serializes optional nulls as "field":null
+    try std.testing.expect(std.mem.indexOf(u8, json_str, "\"bucket_id\":null") != null);
+}
+
+test "TaskBucket serializes correctly" {
+    const allocator = std.testing.allocator;
+    const tb: TaskBucket = .{
+        .task_id = 453,
+        .project_view_id = 16,
+    };
+
+    const json_str = try std.json.Stringify.valueAlloc(allocator, tb, .{});
+    defer allocator.free(json_str);
+
+    try std.testing.expect(std.mem.indexOf(u8, json_str, "\"task_id\":453") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json_str, "\"project_view_id\":16") != null);
+}
+
+test "vikunja_move_task_to_bucket tool exists in tools list" {
+    var found = false;
+    for (tools) |tool| {
+        if (std.mem.eql(u8, tool.name, "vikunja_move_task_to_bucket")) {
+            found = true;
+            // Verify it requires all necessary parameters
+            try std.testing.expect(std.mem.indexOf(u8, tool.input_schema, "project_id") != null);
+            try std.testing.expect(std.mem.indexOf(u8, tool.input_schema, "view_id") != null);
+            try std.testing.expect(std.mem.indexOf(u8, tool.input_schema, "bucket_id") != null);
+            try std.testing.expect(std.mem.indexOf(u8, tool.input_schema, "task_id") != null);
+            try std.testing.expect(std.mem.indexOf(u8, tool.input_schema, "project_view_id") != null);
+            break;
+        }
+    }
+    try std.testing.expect(found);
+}
+
+test "vikunja_create_task tool has bucket_id parameter" {
+    for (tools) |tool| {
+        if (std.mem.eql(u8, tool.name, "vikunja_create_task")) {
+            try std.testing.expect(std.mem.indexOf(u8, tool.input_schema, "bucket_id") != null);
+            return;
+        }
+    }
+    return error.TestUnexpectedResult;
 }

@@ -157,4 +157,8 @@ pub fn build(b: *std.Build) void {
         .{ .name = "mcp", .mod = mcp_mod },
         .{ .name = "endpoints", .mod = endpoints_mod },
     });
+    addTests(b, test_step, "tests/runtime.zig", target, optimize, &.{
+        .{ .name = "mcp", .mod = mcp_mod },
+        .{ .name = "endpoints", .mod = endpoints_mod },
+    });
 }

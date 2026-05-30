@@ -1,6 +1,6 @@
 #!/bin/bash
-# build-and-deploy.sh — build vikunja-mcp for macOS (native) and riscv64 (remote),
-# then deploy binaries locally and to a remote host via scp.
+# build-and-deploy.sh — build vikunja-mcp for macOS (native), aarch64 (Docker),
+# and riscv64 (remote), then deploy binaries to remote hosts via scp.
 #
 # Environment variables (all optional):
 #   DEPLOY_HOST     — ssh host to deploy riscv64 binary to  (default: orangepi)
@@ -18,6 +18,11 @@ zig build -Doptimize=ReleaseSmall
 rm -f "${LOCAL_BIN_DIR}/vikunja-mcp"
 cp zig-out/bin/vikunja-mcp "${LOCAL_BIN_DIR}/vikunja-mcp"
 echo "    Installed: ${LOCAL_BIN_DIR}/vikunja-mcp ($(du -h "${LOCAL_BIN_DIR}/vikunja-mcp" | cut -f1))"
+
+echo ""
+echo "=== Building aarch64-linux-musl (Docker) ==="
+zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall
+cp zig-out/bin/vikunja-mcp zig-out/bin/vikunja-mcp-aarch64
 
 echo ""
 echo "=== Building riscv64-linux-musl ==="

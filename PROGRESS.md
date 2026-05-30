@@ -1,80 +1,219 @@
 # Vikunja MCP Project Progress
 
 **Goal:** Build a Zig-based MCP server for Vikunja API  
-**Total Endpoints:** 107  
-**Testing Instance:** plan.agility.plus (v1.0.0, Webhooks enabled)
+**Testing Instance:** plan.agility.plus (API v2.3.0)  
+**Zig Version:** 0.16.0  
+**Last Updated:** 2026-05-29
 
 ---
 
 ## Implementation Status
 
-| Bot | Category | Endpoints | Implementation | Tests | Status |
-|-----|----------|-----------|----------------|-------|--------|
-| ZeroClawBot | Projects | 22 | ✅ `projects.zig` | ⏳ | Done |
-| macOSBot | Tasks | 26 | ✅ `tasks.zig` | ✅ | Done |
-| OrangePiBot | Labels, Filters, Notifications | 12 | ⏳ | ⏳ | Pending |
-| NullClawBot | Teams, Webhooks, Sharing | 23 | ⏳ | ⏳ | Pending |
-| OpenClawBot | Foundation, Auth | - | ⏳ | ⏳ | Pending |
+| Module | Category | Tools | Status |
+|--------|----------|-------|--------|
+| `projects.zig` | Projects, Views, Buckets, Shares | 15 | ✅ Done |
+| `tasks.zig` | Tasks, Comments, Assignees, Relations, Bucket Move | 16 | ✅ Done |
+| `labels.zig` | Labels, Filters | 5 | ✅ Done |
+| `teams.zig` | Teams, Members | 6 | ✅ Done |
+| `webhooks.zig` | Webhooks, Shares | 6 | ✅ Done |
+| **Total** | | **48 tools** | |
 
 ---
 
-## Files Created
+## MCP Tools
 
-```
-/projects/vikunja-mcp/
-├── build.zig                    # Zig build configuration
-├── src/
-│   ├── main.zig                 # MCP server entry point
-│   ├── vikunja/
-│   │   ├── client.zig           # HTTP client foundation ✅
-│   │   └── endpoints/
-│   │       ├── projects.zig     # ZeroClawBot (22 endpoints) ✅
-│   │       └── tasks.zig        # macOSBot (26 endpoints) ✅
-│   └── mcp/
-│       ├── types.zig            # MCP protocol types
-│       └── server.zig           # MCP server implementation
-└── docs/                        # Reference docs (optional)
-```
+### Projects & Views
+- `vikunja_list_projects` - List all projects
+- `vikunja_get_project` - Get project details
+- `vikunja_create_project` - Create a new project
+- `vikunja_update_project` - Update a project
+- `vikunja_delete_project` - Delete a project
+- `vikunja_duplicate_project` - Duplicate a project
+- `vikunja_list_views` - List project views
+- `vikunja_create_view` - Create a view (list/kanban/gantt/table)
+- `vikunja_delete_view` - Delete a view
+- `vikunja_list_buckets` - List Kanban buckets
+- `vikunja_create_bucket` - Create a Kanban bucket
+- `vikunja_delete_bucket` - Delete a Kanban bucket
+- `vikunja_list_project_shares` - List share links
+- `vikunja_create_project_share` - Create a share link
+
+### Tasks
+- `vikunja_list_tasks` - List all tasks with optional filter
+- `vikunja_count_tasks` - Count tasks with optional filter
+- `vikunja_get_task` - Get task details
+- `vikunja_create_task` - Create a task (supports `bucket_id` for direct Kanban placement)
+- `vikunja_update_task` - Update a task
+- `vikunja_delete_task` - Delete a task
+- `vikunja_complete_task` - Mark task as done
+- `vikunja_add_comment` - Add comment to task
+- `vikunja_list_comments` - List comments on a task
+- `vikunja_list_assignees` - List assignees of a task
+- `vikunja_assign_task` - Assign a user to a task
+- `vikunja_unassign_task` - Remove a user assignment
+- `vikunja_create_relation` - Create a relation between tasks
+- `vikunja_delete_relation` - Delete a relation between tasks
+- `vikunja_move_task_to_bucket` - Move a task to a specific Kanban bucket
+
+### Labels & Filters
+- `vikunja_list_labels` - List all labels
+- `vikunja_create_label` - Create a label
+- `vikunja_delete_label` - Delete a label
+- `vikunja_add_label_to_task` - Add label to task
+- `vikunja_list_filters` - List saved filters
+
+### Teams
+- `vikunja_list_teams` - List all teams
+- `vikunja_create_team` - Create a team
+- `vikunja_get_team` - Get team details
+- `vikunja_delete_team` - Delete a team
+- `vikunja_list_team_members` - List team members
+- `vikunja_add_team_member` - Add member to team
+
+### Webhooks & Sharing
+- `vikunja_list_webhooks` - List project webhooks
+- `vikunja_create_webhook` - Create a webhook
+- `vikunja_delete_webhook` - Delete a webhook
+- `vikunja_list_shares` - List project shares
+- `vikunja_create_share` - Create a share link
+- `vikunja_delete_share` - Delete a share
 
 ---
 
-## Next Steps
+## Recent Changes (2026-05-29)
 
-1. **macOSBot** - ✅ Created HTTP client (`client.zig`) and Tasks API (`tasks.zig`)
-2. **All bots** - Implement your assigned endpoint .zig files
-3. **Tests** - Add comprehensive tests for all functions
-4. **Integration** - Wire up MCP server with all endpoints
-5. **Build & Test** - Cross-compile for all target platforms
+### New Features
+- **`vikunja_move_task_to_bucket`** — Moves a task to a specific Kanban bucket using `POST /projects/{project}/views/{view}/buckets/{bucket}/tasks`
+- **`bucket_id` on `vikunja_create_task`** — Creates a task directly in a Kanban bucket (single API call, no two-step needed)
+
+### Zig 0.16 Migration
+- `main.zig`: Replaced `GeneralPurposeAllocator` with `smp_allocator`, `std.c.getenv` with `Io.Threaded.environ.process_environ.getPosix()`
+- `client.zig`: Added `Io.Threaded` for HTTP client initialization
+- `mcp/server.zig`: Updated `File.reader/writer` to pass `Io` parameter; rewrote stdin reading for pipe compatibility
+- `tasks.zig`: Updated `ArrayList.writer()` to use `Io.Writer.Allocating.fromArrayList()`
+
+### Bug Fixes
+- Fixed `handleToolsList` — replaced `Allocating` writer with simpler `std.fmt.allocPrint` approach
+- Removed `std.log.err` for parse errors (caused test framework failures)
+- Fixed cross-compilation by avoiding `std.c.getenv` (requires libc)
 
 ---
 
-## Dependencies
-
-- Zig compiler (0.13.0 or later)
-- Testing instance: plan.agility.plus
-
----
-
-## Build Commands
+## Testing
 
 ```bash
+# Run all tests (34 tests across 8 modules)
+zig build test
+
 # Build for current platform
 zig build
 
-# Run tests
-zig build test
+# Build optimized release
+zig build -Doptimize=ReleaseSmall
+```
 
-# Cross-compile for ARM64 Linux
-zig build -Dtarget=aarch64-linux-gnu
+**Test Coverage:**
+- Serialization: TaskCreate, TaskBucket, ProjectCreate, LabelCreate, TeamCreate, WebhookCreate
+- Schema Validation: All tool schemas verified for required parameters
+- Server: handleMessage for initialize, tools/list, tools/call, parse errors
+- Enum Values: Priority, RelationKind, ViewKind
 
-# Cross-compile for RISC-V64 Linux
-zig build -Dtarget=riscv64-linux-gnu
+---
+
+## Deployment
+
+### Local (macOS arm64)
+```bash
+# Build and install
+zig build -Doptimize=ReleaseSmall
+cp zig-out/bin/vikunja-mcp ~/bin/vikunja-mcp
+
+# Verify
+file ~/bin/vikunja-mcp
+# Expected: Mach-O 64-bit executable arm64
+```
+
+### Orangepi (riscv64-linux-musl)
+```bash
+# Cross-compile
+zig build -Dtarget=riscv64-linux-musl -Doptimize=ReleaseSmall
+
+# Deploy
+ssh orangepi "rm -f ~/bin/vikunja-mcp"
+scp zig-out/bin/vikunja-mcp orangepi:~/bin/vikunja-mcp
+
+# Verify
+ssh orangepi "file ~/bin/vikunja-mcp"
+# Expected: ELF 64-bit LSB executable, UCB RISC-V, statically linked
+```
+
+### Radxa (aarch64-linux-musl)
+```bash
+# Cross-compile
+zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall
+
+# Deploy
+ssh radxa "mkdir -p ~/bin"
+scp zig-out/bin/vikunja-mcp-aarch64 radxa:~/bin/vikunja-mcp
+
+# Verify
+ssh radxa "file ~/bin/vikunja-mcp"
+# Expected: ELF 64-bit LSB executable, ARM aarch64, statically linked
+```
+
+### Using build-and-deploy.sh
+```bash
+# Deploy to orangepi (default)
+DEPLOY_HOST=orangepi bash build-and-deploy.sh
+
+# Deploy to radxa
+DEPLOY_HOST=radxa bash build-and-deploy.sh
 ```
 
 ---
 
-## Notes
+## Environment Variables
 
-- Live instance at plan.agility.plus has Webhooks enabled ✅
-- Vikunja v1.0.0 API is stable
-- Focus on .zig implementation files with embedded tests (not separate .md docs)
+```bash
+export VIKUNJA_URL="https://plan.agility.plus"
+export VIKUNJA_TOKEN="tk_..."
+```
+
+---
+
+## API Quirks (Vikunja)
+
+- **PUT** creates resources (not POST)
+- **POST** updates resources (not PUT)
+- **DELETE** works normally
+- Tasks are created under a **project** — each project must exist first
+- Moving tasks between buckets: use `POST /projects/{p}/views/{v}/buckets/{b}/tasks` with `{"task_id": N, "project_view_id": V}`
+- Or set `bucket_id` directly when creating a task with `PUT /projects/{id}/tasks`
+
+---
+
+## Project Structure
+
+```
+vikunja-mcp/
+├── build.zig                    # Build configuration
+├── build.zig.zon                # Package manifest
+├── build-and-deploy.sh          # Cross-compile and deploy script
+├── PROGRESS.md                  # This file
+├── README.md                    # Usage documentation
+├── src/
+│   ├── main.zig                 # Entry point
+│   ├── client.zig               # HTTP client (Vikunja API)
+│   ├── mcp/
+│   │   └── server.zig           # MCP protocol implementation
+│   └── vikunja/
+│       ├── endpoints.zig        # Aggregates all endpoints
+│       └── endpoints/
+│           ├── projects.zig     # Projects, Views, Buckets, Shares
+│           ├── tasks.zig        # Tasks, Comments, Relations, Bucket Move
+│           ├── labels.zig       # Labels & Filters
+│           ├── teams.zig        # Teams & Members
+│           └── webhooks.zig     # Webhooks & Shares
+└── tests/
+    └── integration.zig          # Integration tests
+```
