@@ -1,8 +1,13 @@
 const std = @import("std");
 const http = @import("client");
 const mcp = @import("mcp");
+const params_mod = @import("params");
 const Client = http.Client;
 const json = std.json;
+
+const intParam = params_mod.intParam;
+const strParam = params_mod.strParam;
+const boolParam = params_mod.boolParam;
 
 // ============================================================================
 // Types
@@ -81,6 +86,15 @@ pub const ViewCreate = struct {
     description: ?[]const u8 = null,
 };
 
+/// Update view request
+pub const ViewUpdate = struct {
+    title: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    view_kind: ?ViewKind = null,
+    filter: ?[]const u8 = null,
+    position: ?f64 = null,
+};
+
 /// Kanban bucket
 pub const Bucket = struct {
     id: i64,
@@ -94,6 +108,13 @@ pub const Bucket = struct {
 /// Create bucket request
 pub const BucketCreate = struct {
     title: []const u8,
+    position: ?f64 = null,
+    limit: ?i64 = null,
+};
+
+/// Update bucket request
+pub const BucketUpdate = struct {
+    title: ?[]const u8 = null,
     position: ?f64 = null,
     limit: ?i64 = null,
 };
@@ -237,6 +258,169 @@ pub fn deleteBucket(arena: std.mem.Allocator, client: *Client, project_id: i64, 
     try client.delete(arena, path);
 }
 
+/// Update an existing bucket (e.g. rename, set limit) — returns raw JSON body.
+/// POST /projects/{id}/views/{view}/buckets/{bucketID}
+pub fn updateBucket(arena: std.mem.Allocator, client: *Client, project_id: i64, view_id: i64, bucket_id: i64, update: BucketUpdate) ![]u8 {
+    var path_buf: [192]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/views/{}/buckets/{}", .{ project_id, view_id, bucket_id });
+    const body = try std.json.Stringify.valueAlloc(arena, update, .{});
+    return client.post(arena, path, body);
+}
+
+/// List tasks in a specific project view — returns raw JSON body.
+/// GET /projects/{id}/views/{view}/tasks
+pub fn listViewTasks(arena: std.mem.Allocator, client: *Client, project_id: i64, view_id: i64) ![]u8 {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/views/{}/tasks", .{ project_id, view_id });
+    return client.get(arena, path);
+}
+
+/// Update a project view (e.g. rename, change filter) — returns raw JSON body.
+/// POST /projects/{project}/views/{id}
+pub fn updateView(arena: std.mem.Allocator, client: *Client, project_id: i64, view_id: i64, update: ViewUpdate) ![]u8 {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/views/{}", .{ project_id, view_id });
+    const body = try std.json.Stringify.valueAlloc(arena, update, .{});
+    return client.post(arena, path, body);
+}
+
+/// Describe a project's full structure: views, buckets, and per-bucket task counts.
+///
+/// Fetches the project, all its views, and — for kanban views — the bucket
+/// distribution with per-bucket task counts in a single call. This is the
+/// authoritative answer to "what's the state of this project?".
+///
+/// Output is a human-readable text summary, e.g.:
+///
+///   Project: Workstream Board (id=4)
+///   Views:
+///     - Kanban "Main Board" (id=6) — 13 tasks across 3 buckets
+///       • To-Do (bucket 12): 3 tasks
+///       • Doing (bucket 13): 2 tasks
+///       • Done  (bucket 14): 8 tasks
+///     - Table "All Tasks" (id=7) — 104 tasks (flat list)
+pub fn describeProject(arena: std.mem.Allocator, client: *Client, project_id: i64) ![]u8 {
+    const project_body = try getProject(arena, client, project_id);
+    const project = try std.json.parseFromSlice(json.Value, arena, project_body, .{});
+    if (project.value != .object) return error.InvalidResponse;
+
+    const project_title = switch (project.value.object.get("title") orelse .null) {
+        .string => |s| s,
+        else => "(untitled)",
+    };
+
+    const views_body = try listViews(arena, client, project_id);
+    const views_parsed = try std.json.parseFromSlice(json.Value, arena, views_body, .{});
+    if (views_parsed.value != .array) return error.InvalidResponse;
+
+    var out: std.ArrayList(u8) = .empty;
+    var aw: std.Io.Writer.Allocating = .fromArrayList(arena, &out);
+    const w = &aw.writer;
+
+    try w.print("Project: {s} (id={})\n", .{ project_title, project_id });
+    try w.print("Views: {}\n", .{views_parsed.value.array.items.len});
+
+    for (views_parsed.value.array.items) |view| {
+        if (view != .object) continue;
+        const view_id: i64 = switch (view.object.get("id") orelse .null) {
+            .integer => |i| @as(i64, i),
+            .float => |f| @as(i64, @intFromFloat(f)),
+            else => continue,
+        };
+        const view_title = switch (view.object.get("title") orelse .null) {
+            .string => |s| s,
+            else => "(untitled)",
+        };
+        const view_kind = switch (view.object.get("view_kind") orelse .null) {
+            .string => |s| s,
+            else => "list",
+        };
+
+        try w.print("  - {s} \"{s}\" (id={})\n", .{ view_kind, view_title, view_id });
+
+        // For kanban views, fetch bucket distribution from the view endpoint
+        if (std.mem.eql(u8, view_kind, "kanban")) {
+            var path_buf: [128]u8 = undefined;
+            const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/views/{}/tasks", .{ project_id, view_id });
+            const tasks_body = try client.get(arena, path);
+            try formatKanbanBuckets(w, tasks_body);
+        } else {
+            // For non-kanban views, fetch the count via the count endpoint
+            var path_buf: [64]u8 = undefined;
+            const path = try std.fmt.bufPrint(&path_buf, "/tasks/all?project_id={}", .{project_id});
+            const body = try client.get(arena, path);
+            const count = countTasksInResponse(arena, body);
+            try w.print("    {d} task{s} (flat list)\n", .{ count, if (count == 1) "" else "s" });
+        }
+    }
+
+    return aw.toOwnedSlice();
+}
+
+/// Pure helper: format a kanban view's bucket distribution to a writer.
+/// Extracts (id, title, task_count) from each bucket and writes bullet lines
+/// plus a totals line. Used by describeProject and by tests.
+pub fn formatKanbanBuckets(w: *std.Io.Writer, view_tasks_response: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const aa = arena.allocator();
+
+    const parsed = std.json.parseFromSlice(json.Value, aa, view_tasks_response, .{}) catch return;
+    if (parsed.value != .array) return;
+
+    var total_in_view: usize = 0;
+    var bucket_count: usize = 0;
+    for (parsed.value.array.items) |bucket| {
+        if (bucket != .object) continue;
+        bucket_count += 1;
+        const bucket_id: i64 = switch (bucket.object.get("id") orelse .null) {
+            .integer => |i| @as(i64, i),
+            .float => |f| @as(i64, @intFromFloat(f)),
+            else => continue,
+        };
+        const bucket_title = switch (bucket.object.get("title") orelse .null) {
+            .string => |s| s,
+            else => "(untitled)",
+        };
+        // Prefer the server-side `count` field; fall back to counting the tasks array.
+        var task_count: usize = 0;
+        if (bucket.object.get("count")) |c| {
+            task_count = switch (c) {
+                .integer => |i| @intCast(@as(i64, i)),
+                .float => |f| @intCast(@as(i64, @intFromFloat(f))),
+                else => 0,
+            };
+        }
+        if (task_count == 0) {
+            if (bucket.object.get("tasks")) |t| {
+                if (t == .array) task_count = t.array.items.len;
+            }
+        }
+        total_in_view += task_count;
+        try w.print("      • {s} (bucket {d}): {d} task{s}\n", .{
+            bucket_title,
+            bucket_id,
+            task_count,
+            if (task_count == 1) "" else "s",
+        });
+    }
+    try w.print("    Total: {d} task{s} in {d} bucket{s}\n", .{
+        total_in_view,
+        if (total_in_view == 1) "" else "s",
+        bucket_count,
+        if (bucket_count == 1) "" else "s",
+    });
+}
+
+/// Count tasks in a paginated /tasks response body.
+/// This counts items in the response array. For accurate totals beyond the
+/// server's per_page, use vikunja_count_tasks explicitly.
+pub fn countTasksInResponse(arena: std.mem.Allocator, body: []const u8) usize {
+    const parsed = std.json.parseFromSlice(json.Value, arena, body, .{}) catch return 0;
+    if (parsed.value != .array) return 0;
+    return parsed.value.array.items.len;
+}
+
 // ============================================================================
 // Shares API
 // ============================================================================
@@ -259,6 +443,89 @@ pub fn createShare(arena: std.mem.Allocator, client: *Client, project_id: i64, s
 /// Delete a share (hash string)
 pub fn deleteShare(arena: std.mem.Allocator, client: *Client, project_id: i64, hash: []const u8) !void {
     const path = try std.fmt.allocPrint(arena, "/projects/{}/shares/{s}", .{ project_id, hash });
+    try client.delete(arena, path);
+}
+
+// ============================================================================
+// Project <-> User membership
+// ============================================================================
+
+/// User permission on a project — wraps the ProjectUser model.
+pub const ProjectUserPermission = struct {
+    username: []const u8,
+    /// 0=read, 1=write, 2=admin
+    permission: i64 = 0,
+};
+
+/// List users with access to a project — returns raw JSON body.
+/// GET /projects/{id}/projectusers
+pub fn listProjectUsers(arena: std.mem.Allocator, client: *Client, project_id: i64) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/projectusers", .{project_id});
+    return client.get(arena, path);
+}
+
+/// Add a user to a project (PUT /projects/{id}/users).
+pub fn addProjectUser(arena: std.mem.Allocator, client: *Client, project_id: i64, perm: ProjectUserPermission) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/users", .{project_id});
+    const body = try std.json.Stringify.valueAlloc(arena, perm, .{});
+    return client.put(arena, path, body);
+}
+
+/// Update a user's permission on a project (POST /projects/{projectID}/users/{userID}).
+pub fn updateProjectUser(arena: std.mem.Allocator, client: *Client, project_id: i64, user_id: i64, perm: ProjectUserPermission) ![]u8 {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/users/{}", .{ project_id, user_id });
+    const body = try std.json.Stringify.valueAlloc(arena, perm, .{});
+    return client.post(arena, path, body);
+}
+
+/// Remove a user from a project (DELETE /projects/{projectID}/users/{userID}).
+pub fn removeProjectUser(arena: std.mem.Allocator, client: *Client, project_id: i64, user_id: i64) !void {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/users/{}", .{ project_id, user_id });
+    try client.delete(arena, path);
+}
+
+// ============================================================================
+// Project <-> Team membership
+// ============================================================================
+
+/// Team permission on a project.
+pub const ProjectTeamPermission = struct {
+    team_id: i64,
+    /// 0=read, 1=write, 2=admin
+    permission: i64 = 0,
+};
+
+/// List teams with access to a project — returns raw JSON body.
+pub fn listProjectTeams(arena: std.mem.Allocator, client: *Client, project_id: i64) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/teams", .{project_id});
+    return client.get(arena, path);
+}
+
+/// Add a team to a project (PUT /projects/{id}/teams).
+pub fn addProjectTeam(arena: std.mem.Allocator, client: *Client, project_id: i64, perm: ProjectTeamPermission) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/teams", .{project_id});
+    const body = try std.json.Stringify.valueAlloc(arena, perm, .{});
+    return client.put(arena, path, body);
+}
+
+/// Update a team's permission on a project (POST /projects/{projectID}/teams/{teamID}).
+pub fn updateProjectTeam(arena: std.mem.Allocator, client: *Client, project_id: i64, team_id: i64, perm: ProjectTeamPermission) ![]u8 {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/teams/{}", .{ project_id, team_id });
+    const body = try std.json.Stringify.valueAlloc(arena, perm, .{});
+    return client.post(arena, path, body);
+}
+
+/// Remove a team from a project (DELETE /projects/{projectID}/teams/{teamID}).
+pub fn removeProjectTeam(arena: std.mem.Allocator, client: *Client, project_id: i64, team_id: i64) !void {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/teams/{}", .{ project_id, team_id });
     try client.delete(arena, path);
 }
 
@@ -377,6 +644,110 @@ pub const tools = [_]mcp.Server.Tool{
         ,
         .handler = handleCreateProjectShare,
     },
+    .{
+        .name = "vikunja_get_view",
+        .description = "Get a single project view (list/kanban/gantt/table) by ID",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"view_id":{"type":"integer"}},"required":["project_id","view_id"]}
+        ,
+        .handler = handleGetView,
+    },
+    .{
+        .name = "vikunja_update_view",
+        .description = "Update a project view (rename, change filter, set position)",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"view_id":{"type":"integer"},"title":{"type":"string"},"description":{"type":"string"},"view_kind":{"type":"string","enum":["list","kanban","gantt","table"]},"filter":{"type":"string","description":"Vikunja filter expression"},"position":{"type":"number"}},"required":["project_id","view_id"]}
+        ,
+        .handler = handleUpdateView,
+    },
+    .{
+        .name = "vikunja_update_bucket",
+        .description = "Update a Kanban bucket (rename, set WIP limit, reposition)",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"view_id":{"type":"integer"},"bucket_id":{"type":"integer"},"title":{"type":"string"},"limit":{"type":"integer","description":"Max number of tasks in the bucket (WIP limit)"},"position":{"type":"number"}},"required":["project_id","view_id","bucket_id"]}
+        ,
+        .handler = handleUpdateBucket,
+    },
+    .{
+        .name = "vikunja_list_view_tasks",
+        .description = "List tasks in a specific project view (paginated by the server)",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"view_id":{"type":"integer"}},"required":["project_id","view_id"]}
+        ,
+        .handler = handleListViewTasks,
+    },
+    .{
+        .name = "vikunja_describe_project",
+        .description = "Describe a project: title, all views, and — for kanban views — per-bucket task counts in a single call. Use this to get a high-level overview of a project's structure before drilling into specific tasks.",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"}},"required":["project_id"]}
+        ,
+        .handler = handleDescribeProject,
+    },
+    .{
+        .name = "vikunja_list_project_users",
+        .description = "List users with access to a project (via /projectusers)",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"}},"required":["project_id"]}
+        ,
+        .handler = handleListProjectUsers,
+    },
+    .{
+        .name = "vikunja_add_project_user",
+        .description = "Grant a user access to a project (read/write/admin)",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"username":{"type":"string"},"permission":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["project_id","username"]}
+        ,
+        .handler = handleAddProjectUser,
+    },
+    .{
+        .name = "vikunja_update_project_user",
+        .description = "Change a user's permission level on a project",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"user_id":{"type":"integer"},"username":{"type":"string"},"permission":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["project_id","user_id","username"]}
+        ,
+        .handler = handleUpdateProjectUser,
+    },
+    .{
+        .name = "vikunja_remove_project_user",
+        .description = "Remove a user's access to a project",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"user_id":{"type":"integer"}},"required":["project_id","user_id"]}
+        ,
+        .handler = handleRemoveProjectUser,
+    },
+    .{
+        .name = "vikunja_list_project_teams",
+        .description = "List teams with access to a project",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"}},"required":["project_id"]}
+        ,
+        .handler = handleListProjectTeams,
+    },
+    .{
+        .name = "vikunja_add_project_team",
+        .description = "Grant a team access to a project (read/write/admin)",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"team_id":{"type":"integer"},"permission":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["project_id","team_id"]}
+        ,
+        .handler = handleAddProjectTeam,
+    },
+    .{
+        .name = "vikunja_update_project_team",
+        .description = "Change a team's permission level on a project",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"team_id":{"type":"integer"},"permission":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["project_id","team_id"]}
+        ,
+        .handler = handleUpdateProjectTeam,
+    },
+    .{
+        .name = "vikunja_remove_project_team",
+        .description = "Remove a team's access to a project",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"team_id":{"type":"integer"}},"required":["project_id","team_id"]}
+        ,
+        .handler = handleRemoveProjectTeam,
+    },
 };
 
 // ============================================================================
@@ -483,38 +854,105 @@ fn handleCreateProjectShare(arena: std.mem.Allocator, client: *Client, params: j
     return createShare(arena, client, project_id, req);
 }
 
-// ============================================================================
-// Param helpers
-// ============================================================================
-
-fn intParam(params: json.Value, key: []const u8) ?i64 {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .integer => |n| n,
-        .float => |f| @intFromFloat(f),
-        // Some LLMs (e.g. MiniMax) encode integers as JSON strings.
-        .string => |s| std.fmt.parseInt(i64, s, 10) catch null,
-        else => null,
-    };
+fn handleGetView(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
+    return getView(arena, client, project_id, view_id);
 }
 
-fn strParam(params: json.Value, key: []const u8) ?[]const u8 {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .string => |s| s,
-        else => null,
+fn handleUpdateView(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
+    const kind_str = strParam(params, "view_kind");
+    const kind: ?ViewKind = if (kind_str) |s| viewKindFromString(s) catch null else null;
+    const req: ViewUpdate = .{
+        .title = strParam(params, "title"),
+        .description = strParam(params, "description"),
+        .view_kind = kind,
+        .filter = strParam(params, "filter"),
+        .position = params_mod.floatParam(params, "position"),
     };
+    return updateView(arena, client, project_id, view_id, req);
 }
 
-fn boolParam(params: json.Value, key: []const u8) ?bool {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .bool => |b| b,
-        else => null,
+fn handleUpdateBucket(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
+    const bucket_id = intParam(params, "bucket_id") orelse return error.MissingParam;
+    const req: BucketUpdate = .{
+        .title = strParam(params, "title"),
+        .limit = intParam(params, "limit"),
+        .position = params_mod.floatParam(params, "position"),
     };
+    return updateBucket(arena, client, project_id, view_id, bucket_id, req);
+}
+
+fn handleListViewTasks(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
+    return listViewTasks(arena, client, project_id, view_id);
+}
+
+fn handleDescribeProject(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    return describeProject(arena, client, project_id);
+}
+
+fn handleListProjectUsers(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    return listProjectUsers(arena, client, project_id);
+}
+
+fn handleAddProjectUser(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const username = strParam(params, "username") orelse return error.MissingParam;
+    const permission = intParam(params, "permission") orelse 0;
+    const req: ProjectUserPermission = .{ .username = username, .permission = permission };
+    return addProjectUser(arena, client, project_id, req);
+}
+
+fn handleUpdateProjectUser(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const user_id = intParam(params, "user_id") orelse return error.MissingParam;
+    const username = strParam(params, "username") orelse return error.MissingParam;
+    const permission = intParam(params, "permission") orelse 0;
+    const req: ProjectUserPermission = .{ .username = username, .permission = permission };
+    return updateProjectUser(arena, client, project_id, user_id, req);
+}
+
+fn handleRemoveProjectUser(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const user_id = intParam(params, "user_id") orelse return error.MissingParam;
+    try removeProjectUser(arena, client, project_id, user_id);
+    return arena.dupe(u8, "true");
+}
+
+fn handleListProjectTeams(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    return listProjectTeams(arena, client, project_id);
+}
+
+fn handleAddProjectTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const team_id = intParam(params, "team_id") orelse return error.MissingParam;
+    const permission = intParam(params, "permission") orelse 0;
+    const req: ProjectTeamPermission = .{ .team_id = team_id, .permission = permission };
+    return addProjectTeam(arena, client, project_id, req);
+}
+
+fn handleUpdateProjectTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const team_id = intParam(params, "team_id") orelse return error.MissingParam;
+    const permission = intParam(params, "permission") orelse 0;
+    const req: ProjectTeamPermission = .{ .team_id = team_id, .permission = permission };
+    return updateProjectTeam(arena, client, project_id, team_id, req);
+}
+
+fn handleRemoveProjectTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const team_id = intParam(params, "team_id") orelse return error.MissingParam;
+    try removeProjectTeam(arena, client, project_id, team_id);
+    return arena.dupe(u8, "true");
 }
 
 // ============================================================================
@@ -544,4 +982,56 @@ test "viewKindFromString" {
     try std.testing.expectEqual(ViewKind.list, try viewKindFromString("list"));
     try std.testing.expectEqual(ViewKind.kanban, try viewKindFromString("kanban"));
     try std.testing.expectError(error.UnknownViewKind, viewKindFromString("bogus"));
+}
+
+test "formatKanbanBuckets: produces per-bucket lines and total" {
+    const response =
+        \\[{"id":12,"title":"To-Do","count":3,"tasks":[{"id":1},{"id":2},{"id":3}]},
+        \\{"id":13,"title":"Doing","count":2,"tasks":[{"id":4},{"id":5}]},
+        \\{"id":14,"title":"Done","count":8,"tasks":[]}]
+    ;
+
+    var out: std.ArrayList(u8) = .empty;
+    var aw: std.Io.Writer.Allocating = .fromArrayList(std.heap.page_allocator, &out);
+    defer aw.deinit();
+    try formatKanbanBuckets(&aw.writer, response);
+    const result = try aw.toOwnedSlice();
+    defer std.heap.page_allocator.free(result);
+
+    try std.testing.expect(std.mem.indexOf(u8, result, "To-Do (bucket 12): 3 tasks") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "Doing (bucket 13): 2 tasks") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "Done (bucket 14): 8 tasks") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "Total: 13 tasks in 3 buckets") != null);
+}
+
+test "formatKanbanBuckets: counts tasks array when count field is missing" {
+    const response =
+        \\[{"id":1,"title":"Backlog","tasks":[{"id":1},{"id":2},{"id":3},{"id":4},{"id":5}]}]
+    ;
+
+    var out: std.ArrayList(u8) = .empty;
+    var aw: std.Io.Writer.Allocating = .fromArrayList(std.heap.page_allocator, &out);
+    defer aw.deinit();
+    try formatKanbanBuckets(&aw.writer, response);
+    const result = try aw.toOwnedSlice();
+    defer std.heap.page_allocator.free(result);
+
+    try std.testing.expect(std.mem.indexOf(u8, result, "Backlog (bucket 1): 5 tasks") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "Total: 5 tasks in 1 bucket") != null);
+}
+
+test "formatKanbanBuckets: pluralizes correctly for 1 task" {
+    const response =
+        \\[{"id":1,"title":"Solo","count":1,"tasks":[]}]
+    ;
+
+    var out: std.ArrayList(u8) = .empty;
+    var aw: std.Io.Writer.Allocating = .fromArrayList(std.heap.page_allocator, &out);
+    defer aw.deinit();
+    try formatKanbanBuckets(&aw.writer, response);
+    const result = try aw.toOwnedSlice();
+    defer std.heap.page_allocator.free(result);
+
+    try std.testing.expect(std.mem.indexOf(u8, result, "Solo (bucket 1): 1 task\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "Total: 1 task in 1 bucket") != null);
 }

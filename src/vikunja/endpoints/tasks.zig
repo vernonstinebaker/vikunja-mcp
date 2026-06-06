@@ -1,8 +1,14 @@
 const std = @import("std");
 const http = @import("client");
 const mcp = @import("mcp");
+const params_mod = @import("params");
 const Client = http.Client;
 const json = std.json;
+
+const intParam = params_mod.intParam;
+const strParam = params_mod.strParam;
+const boolParam = params_mod.boolParam;
+const intArrayParam = params_mod.intArrayParam;
 
 fn encodeQueryComponent(arena: std.mem.Allocator, raw: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -143,6 +149,27 @@ pub const Label = struct {
 /// Maximum tasks fetched per page. Vikunja's server-side max is 50.
 const PAGE_SIZE = 50;
 
+/// Count the number of items in a JSON array response by parsing it
+/// (more reliable than brace-counting, which is fooled by `{` / `}`
+/// inside string values).
+pub fn countJsonArray(arena: std.mem.Allocator, body: []const u8) !usize {
+    const trimmed = std.mem.trim(u8, body, " \t\r\n");
+    if (trimmed.len < 2) return 0;
+    const parsed = std.json.parseFromSlice(json.Value, arena, trimmed, .{}) catch return 0;
+    defer parsed.deinit();
+    if (parsed.value != .array) return 0;
+    return parsed.value.array.items.len;
+}
+
+/// Strip the outer `[ ... ]` from a JSON array body. The returned slice
+/// references memory inside `body`; no allocation.
+fn jsonArrayInner(body: []const u8) []const u8 {
+    const trimmed = std.mem.trim(u8, body, " \t\r\n");
+    if (trimmed.len < 2 or trimmed[0] != '[' or trimmed[trimmed.len - 1] != ']') return "";
+    const inner = trimmed[1 .. trimmed.len - 1];
+    return std.mem.trim(u8, inner, " \t\r\n");
+}
+
 /// List all tasks (with optional filter), paginating through all pages.
 /// Returns a JSON array string combining all pages.
 pub fn listTasks(arena: std.mem.Allocator, client: *Client, filter: ?[]const u8) ![]u8 {
@@ -160,25 +187,10 @@ pub fn listTasks(arena: std.mem.Allocator, client: *Client, filter: ?[]const u8)
 
         const body = try client.get(arena, path);
 
-        // Body is a JSON array — strip outer brackets and append items.
-        const trimmed = std.mem.trim(u8, body, " \t\r\n");
-        if (trimmed.len < 2) break; // empty or malformed
-        const inner = trimmed[1 .. trimmed.len - 1]; // strip [ ]
-        const stripped = std.mem.trim(u8, inner, " \t\r\n");
+        const stripped = jsonArrayInner(body);
         if (stripped.len == 0) break; // empty page — done
 
-        // Count items on this page to detect last page.
-        // Simple heuristic: count top-level '{' occurrences.
-        var item_count: usize = 0;
-        var depth: usize = 0;
-        for (stripped) |c| {
-            if (c == '{') {
-                if (depth == 0) item_count += 1;
-                depth += 1;
-            } else if (c == '}') {
-                if (depth > 0) depth -= 1;
-            }
-        }
+        const item_count = try countJsonArray(arena, body);
 
         if (total > 0) try w.writeByte(',');
         try w.writeAll(stripped);
@@ -203,22 +215,9 @@ pub fn countTasks(arena: std.mem.Allocator, client: *Client, filter: ?[]const u8
         } else try std.fmt.allocPrint(arena, "/tasks?page={}&per_page={}", .{ page, PAGE_SIZE });
 
         const body = try client.get(arena, path);
-        const trimmed = std.mem.trim(u8, body, " \t\r\n");
-        if (trimmed.len < 2) break;
-        const inner = trimmed[1 .. trimmed.len - 1];
-        const stripped = std.mem.trim(u8, inner, " \t\r\n");
-        if (stripped.len == 0) break;
+        if (jsonArrayInner(body).len == 0) break;
 
-        var item_count: usize = 0;
-        var depth: usize = 0;
-        for (stripped) |c| {
-            if (c == '{') {
-                if (depth == 0) item_count += 1;
-                depth += 1;
-            } else if (c == '}') {
-                if (depth > 0) depth -= 1;
-            }
-        }
+        const item_count = try countJsonArray(arena, body);
         total += item_count;
         if (item_count < PAGE_SIZE) break;
         page += 1;
@@ -288,18 +287,14 @@ pub fn addComment(arena: std.mem.Allocator, client: *Client, task_id: i64, comme
     return client.put(arena, path, body);
 }
 
-/// List assignees for a task — returns raw JSON body
+/// List assignees for a task — returns raw JSON body.
+/// Uses the dedicated GET /tasks/{taskID}/assignees endpoint which is
+/// the authoritative source and avoids the overhead of fetching the
+/// entire task object just to read its assignees sub-field.
 pub fn listAssignees(arena: std.mem.Allocator, client: *Client, task_id: i64) ![]u8 {
-    const task = try getTask(arena, client, task_id);
-    const parsed = try std.json.parseFromSlice(json.Value, arena, task, .{});
-    if (parsed.value != .object) return error.InvalidResponse;
-
-    const assignees = parsed.value.object.get("assignees") orelse return arena.dupe(u8, "[]");
-    return switch (assignees) {
-        .null => arena.dupe(u8, "[]"),
-        .array => std.json.Stringify.valueAlloc(arena, assignees, .{}),
-        else => error.InvalidResponse,
-    };
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/assignees", .{task_id});
+    return client.get(arena, path);
 }
 
 /// Assign a user to a task — returns raw JSON body
@@ -337,18 +332,47 @@ pub fn moveTaskToBucket(arena: std.mem.Allocator, client: *Client, project_id: i
     return client.post(arena, path, body);
 }
 
-/// List tasks in a specific Kanban bucket — returns raw JSON body.
-/// Uses the proven query: /tasks?project_id=...&filter=bucket_id%20%3D%20... 
-/// (the /buckets/{b}/tasks endpoint only supports POST for moves; global filter with bucket_id
-/// works reliably only when project_id is passed as a top-level query param, not folded into the filter string).
-/// This is the reliable way to get exactly the tasks in one column like "Doing".
+/// List tasks in a specific Kanban bucket — returns raw JSON array of tasks.
+///
+/// Uses the canonical kanban endpoint `GET /projects/{id}/views/{view}/tasks`,
+/// which for kanban views returns an array of bucket objects (each with a `tasks`
+/// field). We then find the requested bucket and return its tasks array.
+///
+/// This is the only reliable way to get exactly the tasks in one column like "Doing":
+/// - The `bucket_id` field on a Task is *only populated when accessed via a view with buckets* (per swagger).
+/// - The standalone `/buckets/{b}/tasks` endpoint only supports POST (for moving).
+/// - Filtering `/tasks?filter=bucket_id = N` does not work consistently across Vikunja versions.
+///
+/// Returns `error.BucketNotFound` if the bucket ID is not present in the view response.
 pub fn listBucketTasks(arena: std.mem.Allocator, client: *Client, project_id: i64, view_id: i64, bucket_id: i64) ![]u8 {
-    _ = view_id; // view_id is useful for context/moves but not required for this filtered task list
-    var path_buf: [256]u8 = undefined;
-    const filter = try std.fmt.allocPrint(arena, "bucket_id = {}", .{bucket_id});
-    const encoded = try encodeQueryComponent(arena, filter);
-    const path = try std.fmt.bufPrint(&path_buf, "/tasks?project_id={}&per_page=100&filter={s}", .{ project_id, encoded });
-    return client.get(arena, path);
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/views/{}/tasks", .{ project_id, view_id });
+    const body = try client.get(arena, path);
+    return extractBucketTasks(arena, body, bucket_id);
+}
+
+/// Pure helper: extract the tasks array for a given bucket ID from the
+/// kanban view endpoint response. Returns `error.BucketNotFound` if the
+/// bucket ID is not present.
+pub fn extractBucketTasks(arena: std.mem.Allocator, response: []const u8, bucket_id: i64) ![]u8 {
+    const parsed = try std.json.parseFromSlice(json.Value, arena, response, .{});
+    if (parsed.value != .array) return error.InvalidResponse;
+
+    for (parsed.value.array.items) |bucket| {
+        if (bucket != .object) continue;
+        const id_val = bucket.object.get("id") orelse continue;
+        const id_int: i64 = switch (id_val) {
+            .integer => |i| @as(i64, i),
+            .float => |f| @as(i64, @intFromFloat(f)),
+            else => continue,
+        };
+        if (id_int != bucket_id) continue;
+
+        const tasks_val = bucket.object.get("tasks") orelse return arena.dupe(u8, "[]");
+        return std.json.Stringify.valueAlloc(arena, tasks_val, .{});
+    }
+
+    return error.BucketNotFound;
 }
 
 /// Delete a relation between two tasks
@@ -379,6 +403,125 @@ pub fn listComments(arena: std.mem.Allocator, client: *Client, task_id: i64) ![]
     var path_buf: [64]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/comments", .{task_id});
     return client.get(arena, path);
+}
+
+/// Get a single comment by ID — returns raw JSON body.
+/// GET /tasks/{taskID}/comments/{commentID}
+pub fn getComment(arena: std.mem.Allocator, client: *Client, task_id: i64, comment_id: i64) ![]u8 {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/comments/{}", .{ task_id, comment_id });
+    return client.get(arena, path);
+}
+
+/// Update a comment — returns raw JSON body.
+/// POST /tasks/{taskID}/comments/{commentID}
+pub fn editComment(arena: std.mem.Allocator, client: *Client, task_id: i64, comment_id: i64, comment: []const u8) ![]u8 {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/comments/{}", .{ task_id, comment_id });
+    const CommentRequest = struct { comment: []const u8 };
+    const body = try std.json.Stringify.valueAlloc(arena, CommentRequest{ .comment = comment }, .{});
+    return client.post(arena, path, body);
+}
+
+/// Delete a comment — returns void.
+/// DELETE /tasks/{taskID}/comments/{commentID}
+pub fn deleteComment(arena: std.mem.Allocator, client: *Client, task_id: i64, comment_id: i64) !void {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/comments/{}", .{ task_id, comment_id });
+    try client.delete(arena, path);
+}
+
+/// Mark a task as read for the current user.
+/// POST /tasks/{projecttask}/read
+pub fn markTaskRead(arena: std.mem.Allocator, client: *Client, task_id: i64) !void {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/read", .{task_id});
+    _ = try client.post(arena, path, "{}");
+}
+
+/// Duplicate a task — returns raw JSON body.
+/// PUT /tasks/{taskID}/duplicate
+pub fn duplicateTask(arena: std.mem.Allocator, client: *Client, task_id: i64) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/duplicate", .{task_id});
+    return client.put(arena, path, "{}");
+}
+
+/// Update a task's position within a view.
+/// POST /tasks/{id}/position with body { task_id, project_view_id, position }
+pub fn updateTaskPosition(arena: std.mem.Allocator, client: *Client, task_id: i64, project_view_id: i64, position: f64) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/position", .{task_id});
+    const PositionRequest = struct {
+        task_id: i64,
+        project_view_id: i64,
+        position: f64,
+    };
+    const body = try std.json.Stringify.valueAlloc(arena, PositionRequest{
+        .task_id = task_id,
+        .project_view_id = project_view_id,
+        .position = position,
+    }, .{});
+    return client.post(arena, path, body);
+}
+
+/// Bulk-update multiple tasks. Accepts a JSON array of partial task objects
+/// each with at least an `id` field, plus the fields to update.
+/// POST /tasks/bulk
+pub fn bulkUpdateTasks(arena: std.mem.Allocator, client: *Client, tasks_json: []const u8) ![]u8 {
+    return client.post(arena, "/tasks/bulk", tasks_json);
+}
+
+/// Add multiple assignees to a task at once.
+/// POST /tasks/{taskID}/assignees/bulk
+pub fn bulkAssignTask(arena: std.mem.Allocator, client: *Client, task_id: i64, user_ids: []const i64) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/assignees/bulk", .{task_id});
+    const AssigneeRequest = struct { user_ids: []const i64 };
+    const body = try std.json.Stringify.valueAlloc(arena, AssigneeRequest{ .user_ids = user_ids }, .{});
+    return client.post(arena, path, body);
+}
+
+/// Get all labels on a task — returns raw JSON body.
+/// GET /tasks/{task}/labels
+pub fn getTaskLabels(arena: std.mem.Allocator, client: *Client, task_id: i64) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/labels", .{task_id});
+    return client.get(arena, path);
+}
+
+/// Replace all labels on a task with the given set.
+/// POST /tasks/{taskID}/labels/bulk with body { labels: [{label_id}, ...] }
+pub fn bulkUpdateTaskLabels(arena: std.mem.Allocator, client: *Client, task_id: i64, label_ids: []const i64) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/labels/bulk", .{task_id});
+    const LabelUpdateRequest = struct { labels: []const i64 };
+    const body = try std.json.Stringify.valueAlloc(arena, LabelUpdateRequest{ .labels = label_ids }, .{});
+    return client.post(arena, path, body);
+}
+
+/// List attachments on a task — returns raw JSON body.
+/// GET /tasks/{id}/attachments
+pub fn listAttachments(arena: std.mem.Allocator, client: *Client, task_id: i64) ![]u8 {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/attachments", .{task_id});
+    return client.get(arena, path);
+}
+
+/// Get a single attachment's metadata — returns raw JSON body.
+/// GET /tasks/{id}/attachments/{attachmentID}
+pub fn getAttachment(arena: std.mem.Allocator, client: *Client, task_id: i64, attachment_id: i64) ![]u8 {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/attachments/{}", .{ task_id, attachment_id });
+    return client.get(arena, path);
+}
+
+/// Delete a task attachment.
+/// DELETE /tasks/{id}/attachments/{attachmentID}
+pub fn deleteAttachment(arena: std.mem.Allocator, client: *Client, task_id: i64, attachment_id: i64) !void {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/tasks/{}/attachments/{}", .{ task_id, attachment_id });
+    try client.delete(arena, path);
 }
 
 // ============================================================================
@@ -420,9 +563,9 @@ pub const tools = [_]mcp.Server.Tool{
     },
     .{
         .name = "vikunja_update_task",
-        .description = "Update an existing task",
+        .description = "Update an existing task. Supports the full set of updatable fields.",
         .input_schema =
-        \\{"type":"object","properties":{"id":{"type":"integer"},"title":{"type":"string"},"description":{"type":"string"},"done":{"type":"boolean"},"priority":{"type":"integer","minimum":0,"maximum":5},"due_date":{"type":"string"}},"required":["id"]}
+        \\{"type":"object","properties":{"id":{"type":"integer","description":"The task ID to update (required)"},"title":{"type":"string"},"description":{"type":"string"},"done":{"type":"boolean"},"is_favorite":{"type":"boolean"},"priority":{"type":"integer","minimum":0,"maximum":5},"due_date":{"type":"string","description":"RFC3339 datetime"},"start_date":{"type":"string","description":"RFC3339 datetime"},"end_date":{"type":"string","description":"RFC3339 datetime"},"bucket_id":{"type":"integer","description":"Move the task to a different Kanban bucket"},"position":{"type":"number","description":"Position within the view (use update_task_position for the dedicated endpoint)"},"percent_done":{"type":"number","description":"0-1 progress"}},"required":["id"]}
         ,
         .handler = handleUpdateTask,
     },
@@ -514,6 +657,110 @@ pub const tools = [_]mcp.Server.Tool{
         ,
         .handler = handleListBucketTasks,
     },
+    .{
+        .name = "vikunja_get_comment",
+        .description = "Get a single comment on a task",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"},"comment_id":{"type":"integer"}},"required":["task_id","comment_id"]}
+        ,
+        .handler = handleGetComment,
+    },
+    .{
+        .name = "vikunja_edit_comment",
+        .description = "Edit a comment on a task",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"},"comment_id":{"type":"integer"},"comment":{"type":"string"}},"required":["task_id","comment_id","comment"]}
+        ,
+        .handler = handleEditComment,
+    },
+    .{
+        .name = "vikunja_delete_comment",
+        .description = "Delete a comment from a task",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"},"comment_id":{"type":"integer"}},"required":["task_id","comment_id"]}
+        ,
+        .handler = handleDeleteComment,
+    },
+    .{
+        .name = "vikunja_mark_task_read",
+        .description = "Mark a task as read for the current user",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"}},"required":["task_id"]}
+        ,
+        .handler = handleMarkTaskRead,
+    },
+    .{
+        .name = "vikunja_duplicate_task",
+        .description = "Duplicate a task. Returns the new task object.",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"}},"required":["task_id"]}
+        ,
+        .handler = handleDuplicateTask,
+    },
+    .{
+        .name = "vikunja_update_task_position",
+        .description = "Update a task's position within a view (for drag-and-drop reordering)",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"},"project_view_id":{"type":"integer"},"position":{"type":"number","description":"Target position in the view"}},"required":["task_id","project_view_id","position"]}
+        ,
+        .handler = handleUpdateTaskPosition,
+    },
+    .{
+        .name = "vikunja_bulk_update_tasks",
+        .description = "Bulk-update multiple tasks at once. Pass `tasks` as a JSON array of partial task objects, each with an `id` and the fields to update.",
+        .input_schema =
+        \\{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object"},"description":"JSON array of partial task objects, each containing an 'id' field plus the fields to update (e.g. 'done', 'priority', 'bucket_id', 'position')."}},"required":["tasks"]}
+        ,
+        .handler = handleBulkUpdateTasks,
+    },
+    .{
+        .name = "vikunja_bulk_assign_task",
+        .description = "Add multiple assignees to a task at once",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"},"user_ids":{"type":"array","items":{"type":"integer"},"description":"List of user IDs to assign"}},"required":["task_id","user_ids"]}
+        ,
+        .handler = handleBulkAssignTask,
+    },
+    .{
+        .name = "vikunja_get_task_labels",
+        .description = "List all labels on a task",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"}},"required":["task_id"]}
+        ,
+        .handler = handleGetTaskLabels,
+    },
+    .{
+        .name = "vikunja_bulk_update_task_labels",
+        .description = "Replace all labels on a task with the given set of label IDs",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"},"label_ids":{"type":"array","items":{"type":"integer"},"description":"List of label IDs to set on the task"}},"required":["task_id","label_ids"]}
+        ,
+        .handler = handleBulkUpdateTaskLabels,
+    },
+    .{
+        .name = "vikunja_list_attachments",
+        .description = "List all attachments on a task",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"}},"required":["task_id"]}
+        ,
+        .handler = handleListAttachments,
+    },
+    .{
+        .name = "vikunja_get_attachment",
+        .description = "Get metadata for a single attachment on a task (does not download the file)",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"},"attachment_id":{"type":"integer"}},"required":["task_id","attachment_id"]}
+        ,
+        .handler = handleGetAttachment,
+    },
+    .{
+        .name = "vikunja_delete_attachment",
+        .description = "Delete an attachment from a task",
+        .input_schema =
+        \\{"type":"object","properties":{"task_id":{"type":"integer"},"attachment_id":{"type":"integer"}},"required":["task_id","attachment_id"]}
+        ,
+        .handler = handleDeleteAttachment,
+    },
 };
 
 // ============================================================================
@@ -564,8 +811,14 @@ fn handleUpdateTask(arena: std.mem.Allocator, client: *Client, params: json.Valu
         .title = strParam(params, "title"),
         .description = strParam(params, "description"),
         .done = boolParam(params, "done"),
+        .is_favorite = boolParam(params, "is_favorite"),
         .priority = if (intParam(params, "priority")) |p| @intCast(p) else null,
         .due_date = strParam(params, "due_date"),
+        .start_date = strParam(params, "start_date"),
+        .end_date = strParam(params, "end_date"),
+        .bucket_id = intParam(params, "bucket_id"),
+        .position = params_mod.floatParam(params, "position"),
+        .percent_done = params_mod.floatParam(params, "percent_done"),
     };
     return updateTask(arena, client, id, req);
 }
@@ -643,45 +896,96 @@ fn handleListBucketTasks(arena: std.mem.Allocator, client: *Client, params: json
     return listBucketTasks(arena, client, project_id, view_id, bucket_id);
 }
 
+fn handleGetComment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const comment_id = intParam(params, "comment_id") orelse return error.MissingParam;
+    return getComment(arena, client, task_id, comment_id);
+}
+
+fn handleEditComment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const comment_id = intParam(params, "comment_id") orelse return error.MissingParam;
+    const comment = strParam(params, "comment") orelse return error.MissingParam;
+    return editComment(arena, client, task_id, comment_id, comment);
+}
+
+fn handleDeleteComment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const comment_id = intParam(params, "comment_id") orelse return error.MissingParam;
+    try deleteComment(arena, client, task_id, comment_id);
+    return arena.dupe(u8, "true");
+}
+
+fn handleMarkTaskRead(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    try markTaskRead(arena, client, task_id);
+    return arena.dupe(u8, "true");
+}
+
+fn handleDuplicateTask(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    return duplicateTask(arena, client, task_id);
+}
+
+fn handleUpdateTaskPosition(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const project_view_id = intParam(params, "project_view_id") orelse return error.MissingParam;
+    const position = params_mod.floatParam(params, "position") orelse return error.MissingParam;
+    return updateTaskPosition(arena, client, task_id, project_view_id, position);
+}
+
+fn handleBulkUpdateTasks(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    // The `tasks` field is a JSON array. LLM clients pass it as either an
+    // array of objects or a JSON-encoded string. We accept both forms.
+    const tasks_field = params.object.get("tasks") orelse return error.MissingParam;
+    const body = switch (tasks_field) {
+        .string => |s| try arena.dupe(u8, s),
+        .array => |arr| try std.json.Stringify.valueAlloc(arena, arr.items, .{}),
+        else => return error.InvalidParam,
+    };
+    return bulkUpdateTasks(arena, client, body);
+}
+
+fn handleBulkAssignTask(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const user_ids = (try intArrayParam(arena, params, "user_ids")) orelse return error.MissingParam;
+    return bulkAssignTask(arena, client, task_id, user_ids);
+}
+
+fn handleGetTaskLabels(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    return getTaskLabels(arena, client, task_id);
+}
+
+fn handleBulkUpdateTaskLabels(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const label_ids = (try intArrayParam(arena, params, "label_ids")) orelse return error.MissingParam;
+    return bulkUpdateTaskLabels(arena, client, task_id, label_ids);
+}
+
+fn handleListAttachments(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    return listAttachments(arena, client, task_id);
+}
+
+fn handleGetAttachment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const attachment_id = intParam(params, "attachment_id") orelse return error.MissingParam;
+    return getAttachment(arena, client, task_id, attachment_id);
+}
+
+fn handleDeleteAttachment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const attachment_id = intParam(params, "attachment_id") orelse return error.MissingParam;
+    try deleteAttachment(arena, client, task_id, attachment_id);
+    return arena.dupe(u8, "true");
+}
+
 fn relationKindFromString(s: []const u8) ?RelationKind {
     inline for (@typeInfo(RelationKind).@"enum".fields) |f| {
         if (std.mem.eql(u8, s, f.name)) return @enumFromInt(f.value);
     }
     return null;
-}
-
-// ============================================================================
-// Param helpers
-// ============================================================================
-
-fn intParam(params: json.Value, key: []const u8) ?i64 {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .integer => |n| n,
-        .float => |f| @intFromFloat(f),
-        // Some LLMs (e.g. MiniMax) encode integers as JSON strings.
-        .string => |s| std.fmt.parseInt(i64, s, 10) catch null,
-        else => null,
-    };
-}
-
-fn strParam(params: json.Value, key: []const u8) ?[]const u8 {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .string => |s| s,
-        else => null,
-    };
-}
-
-fn boolParam(params: json.Value, key: []const u8) ?bool {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .bool => |b| b,
-        else => null,
-    };
 }
 
 // ============================================================================
@@ -797,4 +1101,87 @@ test "vikunja_list_bucket_tasks tool exists with correct schema" {
         }
     }
     try std.testing.expect(found);
+}
+
+test "countJsonArray: counts array items correctly with nested objects and braces in strings" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const aa = arena.allocator();
+
+    // Two items, each with a string containing `{}` (used to fool brace-counting).
+    const body =
+        \\[{"id":1,"description":"use {} for placeholder"},{"id":2,"description":"end {}"}]
+    ;
+    try std.testing.expectEqual(@as(usize, 2), try countJsonArray(aa, body));
+
+    // Nested object in one item, no string braces.
+    try std.testing.expectEqual(@as(usize, 1), try countJsonArray(aa,
+        \\[{"id":1,"meta":{"k":"v"}}]
+    ));
+
+    // Empty array.
+    try std.testing.expectEqual(@as(usize, 0), try countJsonArray(aa, "[]"));
+
+    // Whitespace and CRLF.
+    try std.testing.expectEqual(@as(usize, 3), try countJsonArray(aa, "  [ {\"a\":1},\r\n{\"a\":2},\n{\"a\":3} ]\n"));
+
+    // Malformed → 0 (don't crash).
+    try std.testing.expectEqual(@as(usize, 0), try countJsonArray(aa, "{not an array}"));
+    try std.testing.expectEqual(@as(usize, 0), try countJsonArray(aa, ""));
+}
+
+test "jsonArrayInner: returns body without outer brackets" {
+    try std.testing.expectEqualStrings(
+        \\{"id":1},{"id":2}
+    , jsonArrayInner(
+        \\[{"id":1},{"id":2}]
+    ));
+    try std.testing.expectEqualStrings("", jsonArrayInner("[]"));
+    try std.testing.expectEqualStrings("", jsonArrayInner(""));
+    try std.testing.expectEqualStrings("", jsonArrayInner("not an array"));
+}
+
+test "extractBucketTasks: returns the right bucket's task list" {
+    // Simulate the kanban view endpoint response
+    const response =
+        \\[{"id":12,"title":"To-Do","count":3,"tasks":[{"id":1},{"id":2},{"id":3}]},
+        \\{"id":13,"title":"Doing","count":2,"tasks":[{"id":4},{"id":5}]},
+        \\{"id":14,"title":"Done","count":8,"tasks":[{"id":6},{"id":7},{"id":8},{"id":9}]}]
+    ;
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const aa = arena.allocator();
+
+    const doing = try extractBucketTasks(aa, response, 13);
+    defer aa.free(doing);
+    const doing_parsed = try std.json.parseFromSlice(json.Value, aa, doing, .{});
+    try std.testing.expectEqual(@as(usize, 2), doing_parsed.value.array.items.len);
+    const first_task_id = switch (doing_parsed.value.array.items[0]) {
+        .object => |o| switch (o.get("id").?) {
+            .integer => |i| i,
+            else => return error.TestUnexpectedResult,
+        },
+        else => return error.TestUnexpectedResult,
+    };
+    try std.testing.expectEqual(@as(i64, 4), first_task_id);
+
+    const todo = try extractBucketTasks(aa, response, 12);
+    defer aa.free(todo);
+    try std.testing.expectEqual(@as(usize, 3), (try std.json.parseFromSlice(json.Value, aa, todo, .{})).value.array.items.len);
+
+    // Missing bucket → error.BucketNotFound
+    try std.testing.expectError(error.BucketNotFound, extractBucketTasks(aa, response, 999));
+}
+
+test "extractBucketTasks: handles empty tasks array" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const aa = arena.allocator();
+
+    const out = try extractBucketTasks(aa,
+        \\[{"id":1,"title":"empty","tasks":[]}]
+    , 1);
+    defer aa.free(out);
+    try std.testing.expectEqualStrings("[]", out);
 }

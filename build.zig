@@ -18,7 +18,13 @@ pub fn build(b: *std.Build) void {
     });
     mcp_mod.addImport("client", client_mod);
 
-    // Endpoint sub-modules (each needs client + mcp)
+    // Endpoint sub-modules (each needs client + mcp + params)
+    const params_mod = b.createModule(.{
+        .root_source_file = b.path("src/vikunja/params.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     const projects_mod = b.createModule(.{
         .root_source_file = b.path("src/vikunja/endpoints/projects.zig"),
         .target = target,
@@ -26,6 +32,7 @@ pub fn build(b: *std.Build) void {
     });
     projects_mod.addImport("client", client_mod);
     projects_mod.addImport("mcp", mcp_mod);
+    projects_mod.addImport("params", params_mod);
 
     const tasks_mod = b.createModule(.{
         .root_source_file = b.path("src/vikunja/endpoints/tasks.zig"),
@@ -34,6 +41,7 @@ pub fn build(b: *std.Build) void {
     });
     tasks_mod.addImport("client", client_mod);
     tasks_mod.addImport("mcp", mcp_mod);
+    tasks_mod.addImport("params", params_mod);
 
     const labels_mod = b.createModule(.{
         .root_source_file = b.path("src/vikunja/endpoints/labels.zig"),
@@ -42,6 +50,7 @@ pub fn build(b: *std.Build) void {
     });
     labels_mod.addImport("client", client_mod);
     labels_mod.addImport("mcp", mcp_mod);
+    labels_mod.addImport("params", params_mod);
 
     const teams_mod = b.createModule(.{
         .root_source_file = b.path("src/vikunja/endpoints/teams.zig"),
@@ -50,6 +59,7 @@ pub fn build(b: *std.Build) void {
     });
     teams_mod.addImport("client", client_mod);
     teams_mod.addImport("mcp", mcp_mod);
+    teams_mod.addImport("params", params_mod);
 
     const webhooks_mod = b.createModule(.{
         .root_source_file = b.path("src/vikunja/endpoints/webhooks.zig"),
@@ -58,6 +68,16 @@ pub fn build(b: *std.Build) void {
     });
     webhooks_mod.addImport("client", client_mod);
     webhooks_mod.addImport("mcp", mcp_mod);
+    webhooks_mod.addImport("params", params_mod);
+
+    const misc_mod = b.createModule(.{
+        .root_source_file = b.path("src/vikunja/endpoints/misc.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    misc_mod.addImport("client", client_mod);
+    misc_mod.addImport("mcp", mcp_mod);
+    misc_mod.addImport("params", params_mod);
 
     const endpoints_mod = b.createModule(.{
         .root_source_file = b.path("src/vikunja/endpoints.zig"),
@@ -71,6 +91,7 @@ pub fn build(b: *std.Build) void {
     endpoints_mod.addImport("labels", labels_mod);
     endpoints_mod.addImport("teams", teams_mod);
     endpoints_mod.addImport("webhooks", webhooks_mod);
+    endpoints_mod.addImport("misc", misc_mod);
 
     // Main executable
     const exe_mod = b.createModule(.{
@@ -133,17 +154,20 @@ pub fn build(b: *std.Build) void {
     const endpoint_imports: []const Imports = &.{
         .{ .name = "client", .mod = client_mod },
         .{ .name = "mcp", .mod = mcp_mod },
+        .{ .name = "params", .mod = params_mod },
     };
 
     addTests(b, test_step, "src/client.zig", target, optimize, no_imports);
     addTests(b, test_step, "src/mcp/server.zig", target, optimize, &.{
         .{ .name = "client", .mod = client_mod },
     });
+    addTests(b, test_step, "src/vikunja/params.zig", target, optimize, no_imports);
     addTests(b, test_step, "src/vikunja/endpoints/projects.zig", target, optimize, endpoint_imports);
     addTests(b, test_step, "src/vikunja/endpoints/tasks.zig", target, optimize, endpoint_imports);
     addTests(b, test_step, "src/vikunja/endpoints/labels.zig", target, optimize, endpoint_imports);
     addTests(b, test_step, "src/vikunja/endpoints/teams.zig", target, optimize, endpoint_imports);
     addTests(b, test_step, "src/vikunja/endpoints/webhooks.zig", target, optimize, endpoint_imports);
+    addTests(b, test_step, "src/vikunja/endpoints/misc.zig", target, optimize, endpoint_imports);
     addTests(b, test_step, "src/vikunja/endpoints.zig", target, optimize, &.{
         .{ .name = "client", .mod = client_mod },
         .{ .name = "mcp", .mod = mcp_mod },
@@ -152,6 +176,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "labels", .mod = labels_mod },
         .{ .name = "teams", .mod = teams_mod },
         .{ .name = "webhooks", .mod = webhooks_mod },
+        .{ .name = "misc", .mod = misc_mod },
     });
     addTests(b, test_step, "src/main.zig", target, optimize, &.{
         .{ .name = "mcp", .mod = mcp_mod },

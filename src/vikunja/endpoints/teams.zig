@@ -1,8 +1,13 @@
 const std = @import("std");
 const http = @import("client");
 const mcp = @import("mcp");
+const params_mod = @import("params");
 const Client = http.Client;
 const json = std.json;
+
+const intParam = params_mod.intParam;
+const strParam = params_mod.strParam;
+const boolParam = params_mod.boolParam;
 
 // ============================================================================
 // Types
@@ -242,40 +247,6 @@ fn handleRemoveTeamMember(arena: std.mem.Allocator, client: *Client, params: jso
     const username = strParam(params, "username") orelse return error.MissingParam;
     try removeTeamMember(arena, client, team_id, username);
     return arena.dupe(u8, "true");
-}
-
-// ============================================================================
-// Param helpers
-// ============================================================================
-
-fn intParam(params: json.Value, key: []const u8) ?i64 {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .integer => |n| n,
-        .float => |f| @intFromFloat(f),
-        // Some LLMs (e.g. MiniMax) encode integers as JSON strings.
-        .string => |s| std.fmt.parseInt(i64, s, 10) catch null,
-        else => null,
-    };
-}
-
-fn strParam(params: json.Value, key: []const u8) ?[]const u8 {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .string => |s| s,
-        else => null,
-    };
-}
-
-fn boolParam(params: json.Value, key: []const u8) ?bool {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .bool => |b| b,
-        else => null,
-    };
 }
 
 // ============================================================================

@@ -1,15 +1,18 @@
 # Vikunja MCP Server
 
-A Model Context Protocol (MCP) server for Vikunja, written in Zig.
+A Model Context Protocol (MCP) server for [Vikunja](https://vikunja.io/), written in Zig.
 
 ## Features
 
-- **Projects**: Create, read, update, delete projects
-- **Tasks**: Full CRUD operations, comments, relations, bulk operations
-- **Labels**: Manage labels and assign them to tasks
-- **Teams**: Team management and member administration
-- **Webhooks**: Create and manage project webhooks
-- **Sharing**: Public link sharing for projects
+- **Projects**: CRUD, views, buckets, memberships (users + teams), share links, full project overviews
+- **Tasks**: CRUD, comments, relations, assignments, attachments, labels, Kanban bucket moves, bulk operations, position updates, search/filters
+- **Labels & Filters**: CRUD labels; create / list / get / delete saved filters
+- **Teams**: CRUD teams, member management
+- **Webhooks**: CRUD webhooks, update events, list available event types
+- **Subscriptions & Reactions**: subscribe / unsubscribe to entities; add / list / delete reactions on tasks and comments
+- **Notifications**: list, mark read, mark all read
+- **API tokens**: list, create, delete (manage your own Vikunja API tokens)
+- **Misc**: instance info, user search, current-user lookup
 
 ## Building & Deployment
 
@@ -50,51 +53,89 @@ export VIKUNJA_TOKEN="tk_..."
 ## MCP Tools
 
 ### Projects
-- `vikunja_list_projects` - List all projects
-- `vikunja_get_project` - Get project details
-- `vikunja_create_project` - Create a new project
-- `vikunja_update_project` - Update a project
-- `vikunja_delete_project` - Delete a project
-- `vikunja_list_views` - List project views
-- `vikunja_create_view` - Create a view (list/kanban/gantt/table)
-- `vikunja_list_buckets` - List Kanban buckets
-- `vikunja_create_bucket` - Create a Kanban bucket
-- `vikunja_list_project_shares` - List share links
-- `vikunja_create_project_share` - Create a share link
+- `vikunja_list_projects` — List all projects
+- `vikunja_get_project` — Get project details
+- `vikunja_create_project` — Create a project (optionally nested under a parent)
+- `vikunja_update_project` — Update title/description/archived
+- `vikunja_delete_project` — Delete a project
+- `vikunja_duplicate_project` — Duplicate a project
+- `vikunja_list_views` — List views of a project
+- `vikunja_get_view` — Get a single view
+- `vikunja_create_view` — Create a view (list/kanban/gantt/table)
+- `vikunja_update_view` — Update a view's title / filter / configuration
+- `vikunja_delete_view` — Delete a view
+- `vikunja_list_buckets` — List Kanban buckets of a view
+- `vikunja_create_bucket` — Create a Kanban bucket
+- `vikunja_update_bucket` — Rename a bucket
+- `vikunja_delete_bucket` — Delete a bucket
+- `vikunja_list_view_tasks` — List tasks in a specific project view (canonical endpoint)
+- `vikunja_describe_project` — **Single-call overview of a project: views, buckets, per-bucket task counts.** Use this for "what's the state of this project?" before drilling in.
+- `vikunja_list_project_shares` — List share links
+- `vikunja_create_project_share` — Create a share link
+- `vikunja_list_project_users` — List users with access
+- `vikunja_add_project_user` — Grant a user access
+- `vikunja_update_project_user` — Change a user's permission
+- `vikunja_remove_project_user` — Revoke a user's access
+- `vikunja_list_project_teams` — List teams with access
+- `vikunja_add_project_team` — Grant a team access
+- `vikunja_update_project_team` — Change a team's permission
+- `vikunja_remove_project_team` — Revoke a team's access
 
 ### Tasks
-- `vikunja_list_tasks` - List all tasks with optional filter
-- `vikunja_get_task` - Get task details
-- `vikunja_create_task` - Create a task
-- `vikunja_update_task` - Update a task
-- `vikunja_delete_task` - Delete a task
-- `vikunja_complete_task` - Mark task as done
-- `vikunja_add_comment` - Add comment to task
-- `vikunja_move_task_to_bucket` - Move a task to a specific Kanban bucket (column)
-- `vikunja_list_bucket_tasks` - List tasks in a specific Kanban bucket/column (reliable, uses the direct bucket tasks endpoint)
+- `vikunja_list_tasks` — List all tasks (paginates automatically)
+- `vikunja_count_tasks` — Count tasks with optional filter / project
+- `vikunja_get_task` — Get task details
+- `vikunja_create_task` — Create a task (optionally in a Kanban bucket)
+- `vikunja_update_task` — Update any field (title, description, done, priority, dates, bucket, position, percent done, is_favorite, ...)
+- `vikunja_delete_task` — Delete a task permanently
+- `vikunja_complete_task` — Mark a task as done
+- `vikunja_duplicate_task` — Duplicate a task
+- `vikunja_update_task_position` — Set a task's position within a view (for drag-and-drop reordering)
+- `vikunja_bulk_update_tasks` — Update many tasks in one call
+- `vikunja_mark_task_read` — Mark a task as read for the current user
+- `vikunja_move_task_to_bucket` — Move a task to a specific Kanban bucket (column)
+- `vikunja_list_bucket_tasks` — List tasks in a specific Kanban bucket (uses the canonical view endpoint)
+- `vikunja_add_comment` / `vikunja_list_comments` / `vikunja_get_comment` / `vikunja_edit_comment` / `vikunja_delete_comment` — Comment CRUD
+- `vikunja_list_assignees` / `vikunja_assign_task` / `vikunja_unassign_task` / `vikunja_bulk_assign_task` — Assignment management
+- `vikunja_create_relation` / `vikunja_delete_relation` — Task relations (subtask, blocking, related, ...)
+- `vikunja_get_task_labels` / `vikunja_bulk_update_task_labels` / `vikunja_add_label_to_task` / `vikunja_remove_label_from_task` — Label management on tasks
+- `vikunja_list_attachments` / `vikunja_get_attachment` / `vikunja_delete_attachment` — Attachment metadata (uploads are not yet supported)
 
-### Labels
-- `vikunja_list_labels` - List all labels
-- `vikunja_create_label` - Create a label
-- `vikunja_delete_label` - Delete a label
-- `vikunja_add_label_to_task` - Add label to task
-- `vikunja_list_filters` - List saved filters
+### Labels & Filters
+- `vikunja_list_labels` / `vikunja_get_label` / `vikunja_create_label` / `vikunja_update_label` / `vikunja_delete_label` — Label CRUD
+- `vikunja_list_filters` / `vikunja_get_filter` / `vikunja_create_filter` / `vikunja_delete_filter` — Saved filters
 
 ### Teams
-- `vikunja_list_teams` - List all teams
-- `vikunja_create_team` - Create a team
-- `vikunja_get_team` - Get team details
-- `vikunja_delete_team` - Delete a team
-- `vikunja_list_team_members` - List team members
-- `vikunja_add_team_member` - Add member to team
+- `vikunja_list_teams` / `vikunja_create_team` / `vikunja_get_team` / `vikunja_update_team` / `vikunja_delete_team` — Team CRUD
+- `vikunja_list_team_members` / `vikunja_add_team_member` / `vikunja_remove_team_member` — Member management
 
 ### Webhooks & Sharing
-- `vikunja_list_webhooks` - List project webhooks
-- `vikunja_create_webhook` - Create a webhook
-- `vikunja_delete_webhook` - Delete a webhook
-- `vikunja_list_shares` - List project shares
-- `vikunja_create_share` - Create a share link
-- `vikunja_delete_share` - Delete a share
+- `vikunja_list_webhooks` / `vikunja_create_webhook` / `vikunja_update_webhook` / `vikunja_delete_webhook` — Webhook CRUD
+- `vikunja_list_webhook_events` — List available webhook event types
+- `vikunja_list_shares` / `vikunja_create_share` / `vikunja_delete_share` — Share links
+
+### Subscriptions
+- `vikunja_subscribe` / `vikunja_unsubscribe` — Subscribe to an entity (e.g. `entity=project`, `entity_id=4`)
+
+### Notifications
+- `vikunja_list_notifications` — List all notifications
+- `vikunja_mark_notification_read` — Mark a single notification as read or unread
+- `vikunja_mark_all_notifications_read` — Mark all as read
+
+### API tokens
+- `vikunja_list_tokens` — List tokens owned by the current user
+- `vikunja_create_token` — Create a new token (returns the secret — save it!)
+- `vikunja_delete_token` — Delete a token
+
+### Reactions
+- `vikunja_list_reactions` — List reactions on a task or comment
+- `vikunja_add_reaction` — Add a reaction (idempotent)
+- `vikunja_delete_reaction` — Remove the current user's reaction
+
+### Misc
+- `vikunja_get_info` — Vikunja instance info (version, frontend URL, motd, settings)
+- `vikunja_list_users` — List / search users
+- `vikunja_get_current_user` — The authenticated user
 
 ## Testing
 
@@ -112,27 +153,34 @@ export VIKUNJA_TOKEN="your-token"
 zig build test-integration
 ```
 
+The test suite includes:
+- Per-endpoint unit tests (serialization, parameter parsing, JSON parsing edge cases)
+- A **completeness test** that asserts every registered tool has a unique `vikunja_`-prefixed name, a non-empty description, a parseable JSON input schema, and a non-null handler
+- A **presence test** for each module that enumerates every expected tool name
+
 ## Project Structure
 
 ```
 vikunja-mcp/
-├── build.zig           # Build configuration
-├── build.zig.zon       # Dependencies
+├── build.zig                    # Build configuration
+├── build.zig.zon                # Dependencies
 ├── src/
-│   ├── main.zig        # Entry point
-│   ├── client.zig      # HTTP client
+│   ├── main.zig                 # Entry point
+│   ├── client.zig               # HTTP client (Zig 0.16 std.http)
 │   ├── mcp/
-│   │   └── server.zig  # MCP protocol implementation
+│   │   └── server.zig           # MCP protocol implementation
 │   └── vikunja/
-│       ├── endpoints.zig        # Aggregates all endpoints
+│       ├── params.zig           # Shared parameter parsing helpers
+│       ├── endpoints.zig        # Aggregates all endpoint modules
 │       └── endpoints/
-│           ├── projects.zig     # Projects API
-│           ├── tasks.zig        # Tasks API
-│           ├── labels.zig       # Labels & Filters API
-│           ├── teams.zig        # Teams API
-│           └── webhooks.zig     # Webhooks & Shares API
+│           ├── projects.zig     # Projects, views, buckets, members
+│           ├── tasks.zig        # Tasks, comments, relations, attachments
+│           ├── labels.zig       # Labels & saved filters
+│           ├── teams.zig        # Teams
+│           ├── webhooks.zig     # Webhooks & shares
+│           └── misc.zig         # Info, users, tokens, notifications, subs, reactions
 └── tests/
-    └── integration.zig          # Integration tests
+    └── runtime.zig              # Mock-server integration tests
 ```
 
 ## License

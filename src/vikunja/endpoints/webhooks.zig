@@ -1,8 +1,12 @@
 const std = @import("std");
 const http = @import("client");
 const mcp = @import("mcp");
+const params_mod = @import("params");
 const Client = http.Client;
 const json = std.json;
+
+const intParam = params_mod.intParam;
+const strParam = params_mod.strParam;
 
 // ============================================================================
 // Types
@@ -66,11 +70,28 @@ pub fn createWebhook(arena: std.mem.Allocator, client: *Client, project_id: i64,
     return client.put(arena, path, body);
 }
 
+/// Update a webhook's events. Returns raw JSON body.
+/// POST /projects/{id}/webhooks/{webhookID} — accepts {"events": [...]} in body.
+/// The swagger omits the body parameter but the actual API accepts it.
+pub fn updateWebhook(arena: std.mem.Allocator, client: *Client, project_id: i64, webhook_id: i64, events: []const []const u8) ![]u8 {
+    var path_buf: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/webhooks/{}", .{ project_id, webhook_id });
+    const EventsRequest = struct { events: []const []const u8 };
+    const body = try std.json.Stringify.valueAlloc(arena, EventsRequest{ .events = events }, .{});
+    return client.post(arena, path, body);
+}
+
 /// Delete a webhook
 pub fn deleteWebhook(arena: std.mem.Allocator, client: *Client, project_id: i64, webhook_id: i64) !void {
     var path_buf: [128]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buf, "/projects/{}/webhooks/{}", .{ project_id, webhook_id });
     try client.delete(arena, path);
+}
+
+/// List the available webhook event types — returns raw JSON body.
+/// GET /webhooks/events
+pub fn listWebhookEvents(arena: std.mem.Allocator, client: *Client) ![]u8 {
+    return client.get(arena, "/webhooks/events");
 }
 
 // ============================================================================
@@ -125,12 +146,26 @@ pub const tools = [_]mcp.Server.Tool{
         .handler = handleCreateWebhook,
     },
     .{
+        .name = "vikunja_update_webhook",
+        .description = "Update a webhook's events. (Vikunja only allows changing the events list on an existing webhook; other fields are immutable.)",
+        .input_schema =
+        \\{"type":"object","properties":{"project_id":{"type":"integer"},"webhook_id":{"type":"integer"},"events":{"type":"array","items":{"type":"string"},"description":"New list of events to subscribe to"}},"required":["project_id","webhook_id","events"]}
+        ,
+        .handler = handleUpdateWebhook,
+    },
+    .{
         .name = "vikunja_delete_webhook",
         .description = "Delete a webhook",
         .input_schema =
         \\{"type":"object","properties":{"project_id":{"type":"integer"},"webhook_id":{"type":"integer"}},"required":["project_id","webhook_id"]}
         ,
         .handler = handleDeleteWebhook,
+    },
+    .{
+        .name = "vikunja_list_webhook_events",
+        .description = "List the available webhook event types (e.g. 'task.created', 'task.updated', 'project.deleted')",
+        .input_schema = "{}",
+        .handler = handleListWebhookEvents,
     },
     .{
         .name = "vikunja_list_shares",
@@ -176,17 +211,7 @@ fn handleListWebhooks(arena: std.mem.Allocator, client: *Client, params: json.Va
 fn handleCreateWebhook(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
     const project_id = intParam(params, "project_id") orelse return error.MissingParam;
     const target_url = strParam(params, "target_url") orelse return error.MissingParam;
-    // events array: collect strings from params if present
-    const events: ?[]const []const u8 = blk: {
-        if (params != .object) break :blk null;
-        const ev = params.object.get("events") orelse break :blk null;
-        if (ev != .array) break :blk null;
-        var list: std.ArrayList([]const u8) = .empty;
-        for (ev.array.items) |item| {
-            if (item == .string) try list.append(arena, item.string);
-        }
-        break :blk try list.toOwnedSlice(arena);
-    };
+    const events = try params_mod.stringArrayParam(arena, params, "events");
     const req: WebhookCreate = .{
         .target_url = target_url,
         .events = events,
@@ -199,6 +224,18 @@ fn handleDeleteWebhook(arena: std.mem.Allocator, client: *Client, params: json.V
     const webhook_id = intParam(params, "webhook_id") orelse return error.MissingParam;
     try deleteWebhook(arena, client, project_id, webhook_id);
     return arena.dupe(u8, "true");
+}
+
+fn handleUpdateWebhook(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
+    const webhook_id = intParam(params, "webhook_id") orelse return error.MissingParam;
+    const events = (try params_mod.stringArrayParam(arena, params, "events")) orelse return error.MissingParam;
+    return updateWebhook(arena, client, project_id, webhook_id, events);
+}
+
+fn handleListWebhookEvents(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    _ = params;
+    return listWebhookEvents(arena, client);
 }
 
 fn handleListShares(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
@@ -223,31 +260,6 @@ fn handleDeleteShare(arena: std.mem.Allocator, client: *Client, params: json.Val
 fn handleGetCurrentUser(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
     _ = params;
     return getCurrentUser(arena, client);
-}
-
-// ============================================================================
-// Param helpers
-// ============================================================================
-
-fn intParam(params: json.Value, key: []const u8) ?i64 {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .integer => |n| n,
-        .float => |f| @intFromFloat(f),
-        // Some LLMs (e.g. MiniMax) encode integers as JSON strings.
-        .string => |s| std.fmt.parseInt(i64, s, 10) catch null,
-        else => null,
-    };
-}
-
-fn strParam(params: json.Value, key: []const u8) ?[]const u8 {
-    if (params != .object) return null;
-    const val = params.object.get(key) orelse return null;
-    return switch (val) {
-        .string => |s| s,
-        else => null,
-    };
 }
 
 // ============================================================================

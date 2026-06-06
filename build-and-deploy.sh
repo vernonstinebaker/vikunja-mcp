@@ -27,8 +27,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-LOCAL_BIN_DIR=${LOCAL_BIN_DIR:-~/bin}
-DEPLOY_BIN_DIR=${DEPLOY_BIN_DIR:-~/bin}
+LOCAL_BIN_DIR=${LOCAL_BIN_DIR:-/Users/vds/bin}
+# Default to /home/vds/bin for remotes since most Linux hosts use that.
+# Override with DEPLOY_BIN_DIR=/some/path if needed.
+DEPLOY_BIN_DIR=${DEPLOY_BIN_DIR:-/home/vds/bin}
 DEPLOY_TARGETS=${DEPLOY_TARGETS:-vdsmini,radxa,orangepi}
 
 echo "=== Building native ($(uname -m)) ==="

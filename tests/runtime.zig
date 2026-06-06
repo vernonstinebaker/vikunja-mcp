@@ -90,6 +90,14 @@ fn mockServerMain(state: *MockServerState) !void {
             "[{\"id\":1},{\"id\":2}]"
         else if (std.mem.indexOf(u8, body, "GET /api/v1/tasks?page=2&per_page=50 ")) |_|
             "[]"
+        else if (std.mem.indexOf(u8, body, "GET /api/v1/projects/4 ")) |_|
+            "{\"id\":4,\"title\":\"Workstream Board\"}"
+        else if (std.mem.indexOf(u8, body, "GET /api/v1/projects/4/views ")) |_|
+            \\[{"id":6,"title":"Main Board","view_kind":"kanban"}]
+        else if (std.mem.indexOf(u8, body, "GET /api/v1/projects/4/views/6/tasks ")) |_|
+            \\[{"id":12,"title":"To-Do","count":3,"tasks":[{"id":1},{"id":2},{"id":3}]},
+            \\{"id":13,"title":"Doing","count":2,"tasks":[{"id":4},{"id":5}]},
+            \\{"id":14,"title":"Done","count":8,"tasks":[]}]
         else
             "{\"error\":\"not found\"}";
 
@@ -208,6 +216,25 @@ test "runtime: runLoop handles multiple live HTTP-backed requests without EOF" {
     const count_text = try extractToolText(allocator, count_response);
     defer allocator.free(count_text);
     try std.testing.expectEqualStrings("2", count_text);
+
+    // Exercise vikunja_describe_project end-to-end against the mock server.
+    // The mock returns 3 buckets (3 + 2 + 8 = 13 tasks). The tool should
+    // produce a per-bucket summary + totals line.
+    try stdin_writer.interface.writeAll("{\"jsonrpc\":\"2.0\",\"id\":\"4\",\"method\":\"tools/call\",\"params\":{\"name\":\"vikunja_describe_project\",\"arguments\":{\"project_id\":4}}}\n");
+    try stdin_writer.interface.flush();
+    const describe_response = try readResponseLine(allocator, io, stdout_read);
+    defer allocator.free(describe_response);
+    const describe_text = try extractToolText(allocator, describe_response);
+    defer allocator.free(describe_text);
+
+    // We use escaped JSON, so the output text will contain escaped quotes
+    // and newlines. Look for the substance.
+    try std.testing.expect(std.mem.indexOf(u8, describe_text, "Workstream Board") != null);
+    try std.testing.expect(std.mem.indexOf(u8, describe_text, "To-Do") != null);
+    try std.testing.expect(std.mem.indexOf(u8, describe_text, "Doing") != null);
+    try std.testing.expect(std.mem.indexOf(u8, describe_text, "Done") != null);
+    try std.testing.expect(std.mem.indexOf(u8, describe_text, "13 tasks") != null);
+    try std.testing.expect(std.mem.indexOf(u8, describe_text, "3 buckets") != null);
 
     stdin_write.close(io);
     worker.join();
