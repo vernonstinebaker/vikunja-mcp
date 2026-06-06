@@ -586,62 +586,6 @@ pub const tools = [_]mcp.Server.Tool{
         .handler = handleCompleteTask,
     },
     .{
-        .name = "vikunja_add_comment",
-        .description = "Add a comment to a task",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"comment":{"type":"string"}},"required":["task_id","comment"]}
-        ,
-        .handler = handleAddComment,
-    },
-    .{
-        .name = "vikunja_list_comments",
-        .description = "List all comments on a task",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"}},"required":["task_id"]}
-        ,
-        .handler = handleListComments,
-    },
-    .{
-        .name = "vikunja_list_assignees",
-        .description = "List all assignees of a task",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"}},"required":["task_id"]}
-        ,
-        .handler = handleListAssignees,
-    },
-    .{
-        .name = "vikunja_assign_task",
-        .description = "Assign a user to a task",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"user_id":{"type":"integer"}},"required":["task_id","user_id"]}
-        ,
-        .handler = handleAssignTask,
-    },
-    .{
-        .name = "vikunja_unassign_task",
-        .description = "Remove a user assignment from a task",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"user_id":{"type":"integer"}},"required":["task_id","user_id"]}
-        ,
-        .handler = handleUnassignTask,
-    },
-    .{
-        .name = "vikunja_create_relation",
-        .description = "Create a relation between two tasks (e.g. subtask, blocking, related)",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"other_task_id":{"type":"integer"},"relation_kind":{"type":"string","enum":["subtask","parenttask","related","duplicateof","blocking","blocked","precedes","follows"]}},"required":["task_id","other_task_id","relation_kind"]}
-        ,
-        .handler = handleCreateRelation,
-    },
-    .{
-        .name = "vikunja_delete_relation",
-        .description = "Delete a relation between two tasks",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"other_task_id":{"type":"integer"},"relation_kind":{"type":"string","enum":["subtask","parenttask","related","duplicateof","blocking","blocked","precedes","follows"]}},"required":["task_id","other_task_id","relation_kind"]}
-        ,
-        .handler = handleDeleteRelation,
-    },
-    .{
         .name = "vikunja_move_task_to_bucket",
         .description = "Move a task to a specific bucket (column) in a Kanban view. The task will appear in the target bucket.",
         .input_schema =
@@ -656,30 +600,6 @@ pub const tools = [_]mcp.Server.Tool{
         \\{"type":"object","properties":{"project_id":{"type":"integer","description":"The project ID"},"view_id":{"type":"integer","description":"The Kanban view ID"},"bucket_id":{"type":"integer","description":"The bucket/column ID"}},"required":["project_id","view_id","bucket_id"]}
         ,
         .handler = handleListBucketTasks,
-    },
-    .{
-        .name = "vikunja_get_comment",
-        .description = "Get a single comment on a task",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"comment_id":{"type":"integer"}},"required":["task_id","comment_id"]}
-        ,
-        .handler = handleGetComment,
-    },
-    .{
-        .name = "vikunja_edit_comment",
-        .description = "Edit a comment on a task",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"comment_id":{"type":"integer"},"comment":{"type":"string"}},"required":["task_id","comment_id","comment"]}
-        ,
-        .handler = handleEditComment,
-    },
-    .{
-        .name = "vikunja_delete_comment",
-        .description = "Delete a comment from a task",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"comment_id":{"type":"integer"}},"required":["task_id","comment_id"]}
-        ,
-        .handler = handleDeleteComment,
     },
     .{
         .name = "vikunja_mark_task_read",
@@ -714,52 +634,44 @@ pub const tools = [_]mcp.Server.Tool{
         .handler = handleBulkUpdateTasks,
     },
     .{
-        .name = "vikunja_bulk_assign_task",
-        .description = "Add multiple assignees to a task at once",
+        .name = "vikunja_manage_assignees",
+        .description = "Manage task assignees: list, add, remove, or bulk-assign users to a task",
         .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"user_ids":{"type":"array","items":{"type":"integer"},"description":"List of user IDs to assign"}},"required":["task_id","user_ids"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["list","add","remove","bulk"],"description":"Action: 'list' assignees, 'add' one user, 'remove' one user, or 'bulk' assign multiple users"},"task_id":{"type":"integer"},"user_id":{"type":"integer","description":"User ID (for add/remove)"},"user_ids":{"type":"array","items":{"type":"integer"},"description":"List of user IDs (for bulk)"}},"required":["action","task_id"]}
         ,
-        .handler = handleBulkAssignTask,
+        .handler = handleManageAssignees,
     },
     .{
-        .name = "vikunja_get_task_labels",
-        .description = "List all labels on a task",
+        .name = "vikunja_manage_task_labels",
+        .description = "Manage labels on a task: list current labels or set (bulk replace) all labels",
         .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"}},"required":["task_id"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["list","set"],"description":"Action: 'list' current labels or 'set' (bulk replace) all labels"},"task_id":{"type":"integer"},"label_ids":{"type":"array","items":{"type":"integer"},"description":"List of label IDs to set (for 'set' action)"}},"required":["action","task_id"]}
         ,
-        .handler = handleGetTaskLabels,
+        .handler = handleManageTaskLabels,
     },
     .{
-        .name = "vikunja_bulk_update_task_labels",
-        .description = "Replace all labels on a task with the given set of label IDs",
+        .name = "vikunja_manage_comment",
+        .description = "Manage task comments: list, get, add, edit, or delete comments on a task",
         .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"label_ids":{"type":"array","items":{"type":"integer"},"description":"List of label IDs to set on the task"}},"required":["task_id","label_ids"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["list","get","add","edit","delete"],"description":"Action: 'list' all comments, 'get' one, 'add' new, 'edit' existing, or 'delete' one"},"task_id":{"type":"integer"},"comment_id":{"type":"integer","description":"Comment ID (for get/edit/delete)"},"comment":{"type":"string","description":"Comment text (for add/edit)"}},"required":["action","task_id"]}
         ,
-        .handler = handleBulkUpdateTaskLabels,
+        .handler = handleManageComment,
     },
     .{
-        .name = "vikunja_list_attachments",
-        .description = "List all attachments on a task",
+        .name = "vikunja_manage_relation",
+        .description = "Manage task relations: create or delete a relation between two tasks",
         .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"}},"required":["task_id"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["create","delete"],"description":"Action: 'create' or 'delete' a relation"},"task_id":{"type":"integer"},"other_task_id":{"type":"integer"},"relation_kind":{"type":"string","enum":["subtask","parenttask","related","duplicateof","blocking","blocked","precedes","follows"]}},"required":["action","task_id","other_task_id","relation_kind"]}
         ,
-        .handler = handleListAttachments,
+        .handler = handleManageRelation,
     },
     .{
-        .name = "vikunja_get_attachment",
-        .description = "Get metadata for a single attachment on a task (does not download the file)",
+        .name = "vikunja_manage_attachments",
+        .description = "Manage task attachments: list, get metadata, or delete an attachment",
         .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"attachment_id":{"type":"integer"}},"required":["task_id","attachment_id"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["list","get","delete"],"description":"Action: 'list' all attachments, 'get' one, or 'delete' one"},"task_id":{"type":"integer"},"attachment_id":{"type":"integer","description":"Attachment ID (for get/delete)"}},"required":["action","task_id"]}
         ,
-        .handler = handleGetAttachment,
-    },
-    .{
-        .name = "vikunja_delete_attachment",
-        .description = "Delete an attachment from a task",
-        .input_schema =
-        \\{"type":"object","properties":{"task_id":{"type":"integer"},"attachment_id":{"type":"integer"}},"required":["task_id","attachment_id"]}
-        ,
-        .handler = handleDeleteAttachment,
+        .handler = handleManageAttachments,
     },
 };
 
@@ -834,52 +746,6 @@ fn handleCompleteTask(arena: std.mem.Allocator, client: *Client, params: json.Va
     return completeTask(arena, client, id);
 }
 
-fn handleAddComment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const comment = strParam(params, "comment") orelse return error.MissingParam;
-    return addComment(arena, client, task_id, comment);
-}
-
-fn handleListComments(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    return listComments(arena, client, task_id);
-}
-
-fn handleListAssignees(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    return listAssignees(arena, client, task_id);
-}
-
-fn handleAssignTask(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const user_id = intParam(params, "user_id") orelse return error.MissingParam;
-    return assignTask(arena, client, task_id, user_id);
-}
-
-fn handleUnassignTask(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const user_id = intParam(params, "user_id") orelse return error.MissingParam;
-    try unassignTask(arena, client, task_id, user_id);
-    return arena.dupe(u8, "true");
-}
-
-fn handleCreateRelation(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const other_task_id = intParam(params, "other_task_id") orelse return error.MissingParam;
-    const kind_str = strParam(params, "relation_kind") orelse return error.MissingParam;
-    const kind = relationKindFromString(kind_str) orelse return error.InvalidParam;
-    return createRelation(arena, client, task_id, other_task_id, kind);
-}
-
-fn handleDeleteRelation(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const other_task_id = intParam(params, "other_task_id") orelse return error.MissingParam;
-    const kind_str = strParam(params, "relation_kind") orelse return error.MissingParam;
-    const kind = relationKindFromString(kind_str) orelse return error.InvalidParam;
-    try deleteRelation(arena, client, task_id, other_task_id, kind);
-    return arena.dupe(u8, "true");
-}
-
 fn handleMoveTaskToBucket(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
     const project_id = intParam(params, "project_id") orelse return error.MissingParam;
     const view_id = intParam(params, "view_id") orelse return error.MissingParam;
@@ -894,26 +760,6 @@ fn handleListBucketTasks(arena: std.mem.Allocator, client: *Client, params: json
     const view_id = intParam(params, "view_id") orelse return error.MissingParam;
     const bucket_id = intParam(params, "bucket_id") orelse return error.MissingParam;
     return listBucketTasks(arena, client, project_id, view_id, bucket_id);
-}
-
-fn handleGetComment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const comment_id = intParam(params, "comment_id") orelse return error.MissingParam;
-    return getComment(arena, client, task_id, comment_id);
-}
-
-fn handleEditComment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const comment_id = intParam(params, "comment_id") orelse return error.MissingParam;
-    const comment = strParam(params, "comment") orelse return error.MissingParam;
-    return editComment(arena, client, task_id, comment_id, comment);
-}
-
-fn handleDeleteComment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const comment_id = intParam(params, "comment_id") orelse return error.MissingParam;
-    try deleteComment(arena, client, task_id, comment_id);
-    return arena.dupe(u8, "true");
 }
 
 fn handleMarkTaskRead(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
@@ -946,39 +792,89 @@ fn handleBulkUpdateTasks(arena: std.mem.Allocator, client: *Client, params: json
     return bulkUpdateTasks(arena, client, body);
 }
 
-fn handleBulkAssignTask(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageAssignees(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const user_ids = (try intArrayParam(arena, params, "user_ids")) orelse return error.MissingParam;
-    return bulkAssignTask(arena, client, task_id, user_ids);
+    if (std.mem.eql(u8, action, "list")) {
+        return listAssignees(arena, client, task_id);
+    } else if (std.mem.eql(u8, action, "add")) {
+        const user_id = intParam(params, "user_id") orelse return error.MissingParam;
+        return assignTask(arena, client, task_id, user_id);
+    } else if (std.mem.eql(u8, action, "remove")) {
+        const user_id = intParam(params, "user_id") orelse return error.MissingParam;
+        try unassignTask(arena, client, task_id, user_id);
+        return arena.dupe(u8, "true");
+    } else if (std.mem.eql(u8, action, "bulk")) {
+        const user_ids = (try intArrayParam(arena, params, "user_ids")) orelse return error.MissingParam;
+        return bulkAssignTask(arena, client, task_id, user_ids);
+    }
+    return error.InvalidParam;
 }
 
-fn handleGetTaskLabels(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageTaskLabels(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    return getTaskLabels(arena, client, task_id);
+    if (std.mem.eql(u8, action, "list")) {
+        return getTaskLabels(arena, client, task_id);
+    } else if (std.mem.eql(u8, action, "set")) {
+        const label_ids = (try intArrayParam(arena, params, "label_ids")) orelse return error.MissingParam;
+        return bulkUpdateTaskLabels(arena, client, task_id, label_ids);
+    }
+    return error.InvalidParam;
 }
 
-fn handleBulkUpdateTaskLabels(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageComment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const label_ids = (try intArrayParam(arena, params, "label_ids")) orelse return error.MissingParam;
-    return bulkUpdateTaskLabels(arena, client, task_id, label_ids);
+    if (std.mem.eql(u8, action, "list")) {
+        return listComments(arena, client, task_id);
+    } else if (std.mem.eql(u8, action, "get")) {
+        const comment_id = intParam(params, "comment_id") orelse return error.MissingParam;
+        return getComment(arena, client, task_id, comment_id);
+    } else if (std.mem.eql(u8, action, "add")) {
+        const comment = strParam(params, "comment") orelse return error.MissingParam;
+        return addComment(arena, client, task_id, comment);
+    } else if (std.mem.eql(u8, action, "edit")) {
+        const comment_id = intParam(params, "comment_id") orelse return error.MissingParam;
+        const comment = strParam(params, "comment") orelse return error.MissingParam;
+        return editComment(arena, client, task_id, comment_id, comment);
+    } else if (std.mem.eql(u8, action, "delete")) {
+        const comment_id = intParam(params, "comment_id") orelse return error.MissingParam;
+        try deleteComment(arena, client, task_id, comment_id);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
-fn handleListAttachments(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageRelation(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    return listAttachments(arena, client, task_id);
+    const other_task_id = intParam(params, "other_task_id") orelse return error.MissingParam;
+    const kind_str = strParam(params, "relation_kind") orelse return error.MissingParam;
+    const kind = relationKindFromString(kind_str) orelse return error.InvalidParam;
+    if (std.mem.eql(u8, action, "create")) {
+        return createRelation(arena, client, task_id, other_task_id, kind);
+    } else if (std.mem.eql(u8, action, "delete")) {
+        try deleteRelation(arena, client, task_id, other_task_id, kind);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
-fn handleGetAttachment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageAttachments(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const attachment_id = intParam(params, "attachment_id") orelse return error.MissingParam;
-    return getAttachment(arena, client, task_id, attachment_id);
-}
-
-fn handleDeleteAttachment(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const attachment_id = intParam(params, "attachment_id") orelse return error.MissingParam;
-    try deleteAttachment(arena, client, task_id, attachment_id);
-    return arena.dupe(u8, "true");
+    if (std.mem.eql(u8, action, "list")) {
+        return listAttachments(arena, client, task_id);
+    } else if (std.mem.eql(u8, action, "get")) {
+        const attachment_id = intParam(params, "attachment_id") orelse return error.MissingParam;
+        return getAttachment(arena, client, task_id, attachment_id);
+    } else if (std.mem.eql(u8, action, "delete")) {
+        const attachment_id = intParam(params, "attachment_id") orelse return error.MissingParam;
+        try deleteAttachment(arena, client, task_id, attachment_id);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
 fn relationKindFromString(s: []const u8) ?RelationKind {
