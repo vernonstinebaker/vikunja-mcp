@@ -589,20 +589,12 @@ pub const tools = [_]mcp.Server.Tool{
         .handler = handleListViews,
     },
     .{
-        .name = "vikunja_create_view",
-        .description = "Create a new view (list/kanban/gantt/table) for a project",
+        .name = "vikunja_manage_view",
+        .description = "Manage project views: get, create, update, or delete a view (list/kanban/gantt/table)",
         .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"title":{"type":"string"},"view_kind":{"type":"string","enum":["list","kanban","gantt","table"]}},"required":["project_id","title","view_kind"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["get","create","update","delete"]},"project_id":{"type":"integer"},"view_id":{"type":"integer"},"title":{"type":"string"},"view_kind":{"type":"string","enum":["list","kanban","gantt","table"]},"description":{"type":"string"},"filter":{"type":"string"},"position":{"type":"number"}},"required":["action","project_id"]}
         ,
-        .handler = handleCreateView,
-    },
-    .{
-        .name = "vikunja_delete_view",
-        .description = "Delete a view from a project",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"view_id":{"type":"integer"}},"required":["project_id","view_id"]}
-        ,
-        .handler = handleDeleteView,
+        .handler = handleManageView,
     },
     .{
         .name = "vikunja_list_buckets",
@@ -613,60 +605,12 @@ pub const tools = [_]mcp.Server.Tool{
         .handler = handleListBuckets,
     },
     .{
-        .name = "vikunja_create_bucket",
-        .description = "Create a new Kanban bucket",
+        .name = "vikunja_manage_bucket",
+        .description = "Manage Kanban buckets: create, update, or delete a bucket",
         .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"view_id":{"type":"integer"},"title":{"type":"string"}},"required":["project_id","view_id","title"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["create","update","delete"]},"project_id":{"type":"integer"},"view_id":{"type":"integer"},"bucket_id":{"type":"integer"},"title":{"type":"string"},"limit":{"type":"integer","description":"Max number of tasks in the bucket (WIP limit)"},"position":{"type":"number"}},"required":["action","project_id","view_id"]}
         ,
-        .handler = handleCreateBucket,
-    },
-    .{
-        .name = "vikunja_delete_bucket",
-        .description = "Delete a Kanban bucket",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"view_id":{"type":"integer"},"bucket_id":{"type":"integer"}},"required":["project_id","view_id","bucket_id"]}
-        ,
-        .handler = handleDeleteBucket,
-    },
-    .{
-        .name = "vikunja_list_project_shares",
-        .description = "List all share links for a project",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"}},"required":["project_id"]}
-        ,
-        .handler = handleListProjectShares,
-    },
-    .{
-        .name = "vikunja_create_project_share",
-        .description = "Create a share link for a project",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"right":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["project_id"]}
-        ,
-        .handler = handleCreateProjectShare,
-    },
-    .{
-        .name = "vikunja_get_view",
-        .description = "Get a single project view (list/kanban/gantt/table) by ID",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"view_id":{"type":"integer"}},"required":["project_id","view_id"]}
-        ,
-        .handler = handleGetView,
-    },
-    .{
-        .name = "vikunja_update_view",
-        .description = "Update a project view (rename, change filter, set position)",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"view_id":{"type":"integer"},"title":{"type":"string"},"description":{"type":"string"},"view_kind":{"type":"string","enum":["list","kanban","gantt","table"]},"filter":{"type":"string","description":"Vikunja filter expression"},"position":{"type":"number"}},"required":["project_id","view_id"]}
-        ,
-        .handler = handleUpdateView,
-    },
-    .{
-        .name = "vikunja_update_bucket",
-        .description = "Update a Kanban bucket (rename, set WIP limit, reposition)",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"view_id":{"type":"integer"},"bucket_id":{"type":"integer"},"title":{"type":"string"},"limit":{"type":"integer","description":"Max number of tasks in the bucket (WIP limit)"},"position":{"type":"number"}},"required":["project_id","view_id","bucket_id"]}
-        ,
-        .handler = handleUpdateBucket,
+        .handler = handleManageBucket,
     },
     .{
         .name = "vikunja_list_view_tasks",
@@ -693,28 +637,12 @@ pub const tools = [_]mcp.Server.Tool{
         .handler = handleListProjectUsers,
     },
     .{
-        .name = "vikunja_add_project_user",
-        .description = "Grant a user access to a project (read/write/admin)",
+        .name = "vikunja_manage_project_user",
+        .description = "Manage project user access: add, update permission, or remove a user",
         .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"username":{"type":"string"},"permission":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["project_id","username"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["add","update","remove"]},"project_id":{"type":"integer"},"user_id":{"type":"integer"},"username":{"type":"string"},"permission":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["action","project_id"]}
         ,
-        .handler = handleAddProjectUser,
-    },
-    .{
-        .name = "vikunja_update_project_user",
-        .description = "Change a user's permission level on a project",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"user_id":{"type":"integer"},"username":{"type":"string"},"permission":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["project_id","user_id","username"]}
-        ,
-        .handler = handleUpdateProjectUser,
-    },
-    .{
-        .name = "vikunja_remove_project_user",
-        .description = "Remove a user's access to a project",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"user_id":{"type":"integer"}},"required":["project_id","user_id"]}
-        ,
-        .handler = handleRemoveProjectUser,
+        .handler = handleManageProjectUser,
     },
     .{
         .name = "vikunja_list_project_teams",
@@ -725,28 +653,12 @@ pub const tools = [_]mcp.Server.Tool{
         .handler = handleListProjectTeams,
     },
     .{
-        .name = "vikunja_add_project_team",
-        .description = "Grant a team access to a project (read/write/admin)",
+        .name = "vikunja_manage_project_team",
+        .description = "Manage project team access: add, update permission, or remove a team",
         .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"team_id":{"type":"integer"},"permission":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["project_id","team_id"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["add","update","remove"]},"project_id":{"type":"integer"},"team_id":{"type":"integer"},"permission":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["action","project_id"]}
         ,
-        .handler = handleAddProjectTeam,
-    },
-    .{
-        .name = "vikunja_update_project_team",
-        .description = "Change a team's permission level on a project",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"team_id":{"type":"integer"},"permission":{"type":"integer","enum":[0,1,2],"description":"0=read,1=write,2=admin"}},"required":["project_id","team_id"]}
-        ,
-        .handler = handleUpdateProjectTeam,
-    },
-    .{
-        .name = "vikunja_remove_project_team",
-        .description = "Remove a team's access to a project",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"team_id":{"type":"integer"}},"required":["project_id","team_id"]}
-        ,
-        .handler = handleRemoveProjectTeam,
+        .handler = handleManageProjectTeam,
     },
 };
 
@@ -795,19 +707,66 @@ fn handleDuplicateProject(arena: std.mem.Allocator, client: *Client, params: jso
     return duplicateProject(arena, client, id);
 }
 
-fn handleDeleteView(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageView(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
-    try deleteView(arena, client, project_id, view_id);
-    return arena.dupe(u8, "true");
+
+    if (std.mem.eql(u8, action, "get")) {
+        const view_id = intParam(params, "view_id") orelse return error.MissingParam;
+        return getView(arena, client, project_id, view_id);
+    } else if (std.mem.eql(u8, action, "create")) {
+        const title = strParam(params, "title") orelse return error.MissingParam;
+        const kind_str = strParam(params, "view_kind") orelse "list";
+        const kind = viewKindFromString(kind_str) catch .list;
+        const req: ViewCreate = .{
+            .title = title,
+            .view_kind = kind,
+            .description = strParam(params, "description"),
+        };
+        return createView(arena, client, project_id, req);
+    } else if (std.mem.eql(u8, action, "update")) {
+        const view_id = intParam(params, "view_id") orelse return error.MissingParam;
+        const kind_str = strParam(params, "view_kind");
+        const kind: ?ViewKind = if (kind_str) |s| viewKindFromString(s) catch null else null;
+        const req: ViewUpdate = .{
+            .title = strParam(params, "title"),
+            .description = strParam(params, "description"),
+            .view_kind = kind,
+            .filter = strParam(params, "filter"),
+            .position = params_mod.floatParam(params, "position"),
+        };
+        return updateView(arena, client, project_id, view_id, req);
+    } else if (std.mem.eql(u8, action, "delete")) {
+        const view_id = intParam(params, "view_id") orelse return error.MissingParam;
+        try deleteView(arena, client, project_id, view_id);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
-fn handleDeleteBucket(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageBucket(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const project_id = intParam(params, "project_id") orelse return error.MissingParam;
     const view_id = intParam(params, "view_id") orelse return error.MissingParam;
-    const bucket_id = intParam(params, "bucket_id") orelse return error.MissingParam;
-    try deleteBucket(arena, client, project_id, view_id, bucket_id);
-    return arena.dupe(u8, "true");
+
+    if (std.mem.eql(u8, action, "create")) {
+        const title = strParam(params, "title") orelse return error.MissingParam;
+        const req: BucketCreate = .{ .title = title };
+        return createBucket(arena, client, project_id, view_id, req);
+    } else if (std.mem.eql(u8, action, "update")) {
+        const bucket_id = intParam(params, "bucket_id") orelse return error.MissingParam;
+        const req: BucketUpdate = .{
+            .title = strParam(params, "title"),
+            .limit = intParam(params, "limit"),
+            .position = params_mod.floatParam(params, "position"),
+        };
+        return updateBucket(arena, client, project_id, view_id, bucket_id, req);
+    } else if (std.mem.eql(u8, action, "delete")) {
+        const bucket_id = intParam(params, "bucket_id") orelse return error.MissingParam;
+        try deleteBucket(arena, client, project_id, view_id, bucket_id);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
 fn handleListViews(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
@@ -815,76 +774,10 @@ fn handleListViews(arena: std.mem.Allocator, client: *Client, params: json.Value
     return listViews(arena, client, project_id);
 }
 
-fn handleCreateView(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const title = strParam(params, "title") orelse return error.MissingParam;
-    const kind_str = strParam(params, "view_kind") orelse "list";
-    const kind = viewKindFromString(kind_str) catch .list;
-    const req: ViewCreate = .{
-        .title = title,
-        .view_kind = kind,
-        .description = strParam(params, "description"),
-    };
-    return createView(arena, client, project_id, req);
-}
-
 fn handleListBuckets(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
     const project_id = intParam(params, "project_id") orelse return error.MissingParam;
     const view_id = intParam(params, "view_id") orelse return error.MissingParam;
     return listBuckets(arena, client, project_id, view_id);
-}
-
-fn handleCreateBucket(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
-    const title = strParam(params, "title") orelse return error.MissingParam;
-    const req: BucketCreate = .{ .title = title };
-    return createBucket(arena, client, project_id, view_id, req);
-}
-
-fn handleListProjectShares(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    return listShares(arena, client, project_id);
-}
-
-fn handleCreateProjectShare(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const right = intParam(params, "right") orelse 0;
-    const req: ProjectShareCreate = .{ .right = right };
-    return createShare(arena, client, project_id, req);
-}
-
-fn handleGetView(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
-    return getView(arena, client, project_id, view_id);
-}
-
-fn handleUpdateView(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
-    const kind_str = strParam(params, "view_kind");
-    const kind: ?ViewKind = if (kind_str) |s| viewKindFromString(s) catch null else null;
-    const req: ViewUpdate = .{
-        .title = strParam(params, "title"),
-        .description = strParam(params, "description"),
-        .view_kind = kind,
-        .filter = strParam(params, "filter"),
-        .position = params_mod.floatParam(params, "position"),
-    };
-    return updateView(arena, client, project_id, view_id, req);
-}
-
-fn handleUpdateBucket(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const view_id = intParam(params, "view_id") orelse return error.MissingParam;
-    const bucket_id = intParam(params, "bucket_id") orelse return error.MissingParam;
-    const req: BucketUpdate = .{
-        .title = strParam(params, "title"),
-        .limit = intParam(params, "limit"),
-        .position = params_mod.floatParam(params, "position"),
-    };
-    return updateBucket(arena, client, project_id, view_id, bucket_id, req);
 }
 
 fn handleListViewTasks(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
@@ -903,28 +796,27 @@ fn handleListProjectUsers(arena: std.mem.Allocator, client: *Client, params: jso
     return listProjectUsers(arena, client, project_id);
 }
 
-fn handleAddProjectUser(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageProjectUser(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const username = strParam(params, "username") orelse return error.MissingParam;
-    const permission = intParam(params, "permission") orelse 0;
-    const req: ProjectUserPermission = .{ .username = username, .permission = permission };
-    return addProjectUser(arena, client, project_id, req);
-}
 
-fn handleUpdateProjectUser(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const user_id = intParam(params, "user_id") orelse return error.MissingParam;
-    const username = strParam(params, "username") orelse return error.MissingParam;
-    const permission = intParam(params, "permission") orelse 0;
-    const req: ProjectUserPermission = .{ .username = username, .permission = permission };
-    return updateProjectUser(arena, client, project_id, user_id, req);
-}
-
-fn handleRemoveProjectUser(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const user_id = intParam(params, "user_id") orelse return error.MissingParam;
-    try removeProjectUser(arena, client, project_id, user_id);
-    return arena.dupe(u8, "true");
+    if (std.mem.eql(u8, action, "add")) {
+        const username = strParam(params, "username") orelse return error.MissingParam;
+        const permission = intParam(params, "permission") orelse 0;
+        const req: ProjectUserPermission = .{ .username = username, .permission = permission };
+        return addProjectUser(arena, client, project_id, req);
+    } else if (std.mem.eql(u8, action, "update")) {
+        const user_id = intParam(params, "user_id") orelse return error.MissingParam;
+        const username = strParam(params, "username") orelse return error.MissingParam;
+        const permission = intParam(params, "permission") orelse 0;
+        const req: ProjectUserPermission = .{ .username = username, .permission = permission };
+        return updateProjectUser(arena, client, project_id, user_id, req);
+    } else if (std.mem.eql(u8, action, "remove")) {
+        const user_id = intParam(params, "user_id") orelse return error.MissingParam;
+        try removeProjectUser(arena, client, project_id, user_id);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
 fn handleListProjectTeams(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
@@ -932,27 +824,26 @@ fn handleListProjectTeams(arena: std.mem.Allocator, client: *Client, params: jso
     return listProjectTeams(arena, client, project_id);
 }
 
-fn handleAddProjectTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageProjectTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const team_id = intParam(params, "team_id") orelse return error.MissingParam;
-    const permission = intParam(params, "permission") orelse 0;
-    const req: ProjectTeamPermission = .{ .team_id = team_id, .permission = permission };
-    return addProjectTeam(arena, client, project_id, req);
-}
 
-fn handleUpdateProjectTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const team_id = intParam(params, "team_id") orelse return error.MissingParam;
-    const permission = intParam(params, "permission") orelse 0;
-    const req: ProjectTeamPermission = .{ .team_id = team_id, .permission = permission };
-    return updateProjectTeam(arena, client, project_id, team_id, req);
-}
-
-fn handleRemoveProjectTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const team_id = intParam(params, "team_id") orelse return error.MissingParam;
-    try removeProjectTeam(arena, client, project_id, team_id);
-    return arena.dupe(u8, "true");
+    if (std.mem.eql(u8, action, "add")) {
+        const team_id = intParam(params, "team_id") orelse return error.MissingParam;
+        const permission = intParam(params, "permission") orelse 0;
+        const req: ProjectTeamPermission = .{ .team_id = team_id, .permission = permission };
+        return addProjectTeam(arena, client, project_id, req);
+    } else if (std.mem.eql(u8, action, "update")) {
+        const team_id = intParam(params, "team_id") orelse return error.MissingParam;
+        const permission = intParam(params, "permission") orelse 0;
+        const req: ProjectTeamPermission = .{ .team_id = team_id, .permission = permission };
+        return updateProjectTeam(arena, client, project_id, team_id, req);
+    } else if (std.mem.eql(u8, action, "remove")) {
+        const team_id = intParam(params, "team_id") orelse return error.MissingParam;
+        try removeProjectTeam(arena, client, project_id, team_id);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
 // ============================================================================

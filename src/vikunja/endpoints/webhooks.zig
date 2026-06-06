@@ -138,28 +138,12 @@ pub const tools = [_]mcp.Server.Tool{
         .handler = handleListWebhooks,
     },
     .{
-        .name = "vikunja_create_webhook",
-        .description = "Create a webhook for a project",
+        .name = "vikunja_manage_webhook",
+        .description = "Manage project webhooks: create, update events, or delete a webhook",
         .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"target_url":{"type":"string"},"events":{"type":"array","items":{"type":"string"},"description":"e.g. [\"task.created\",\"task.updated\"]"}},"required":["project_id","target_url"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["create","update","delete"]},"project_id":{"type":"integer"},"webhook_id":{"type":"integer"},"target_url":{"type":"string"},"events":{"type":"array","items":{"type":"string"},"description":"e.g. [\"task.created\",\"task.updated\"]"}},"required":["action","project_id"]}
         ,
-        .handler = handleCreateWebhook,
-    },
-    .{
-        .name = "vikunja_update_webhook",
-        .description = "Update a webhook's events. (Vikunja only allows changing the events list on an existing webhook; other fields are immutable.)",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"webhook_id":{"type":"integer"},"events":{"type":"array","items":{"type":"string"},"description":"New list of events to subscribe to"}},"required":["project_id","webhook_id","events"]}
-        ,
-        .handler = handleUpdateWebhook,
-    },
-    .{
-        .name = "vikunja_delete_webhook",
-        .description = "Delete a webhook",
-        .input_schema =
-        \\{"type":"object","properties":{"project_id":{"type":"integer"},"webhook_id":{"type":"integer"}},"required":["project_id","webhook_id"]}
-        ,
-        .handler = handleDeleteWebhook,
+        .handler = handleManageWebhook,
     },
     .{
         .name = "vikunja_list_webhook_events",
@@ -208,29 +192,28 @@ fn handleListWebhooks(arena: std.mem.Allocator, client: *Client, params: json.Va
     return listWebhooks(arena, client, project_id);
 }
 
-fn handleCreateWebhook(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageWebhook(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const target_url = strParam(params, "target_url") orelse return error.MissingParam;
-    const events = try params_mod.stringArrayParam(arena, params, "events");
-    const req: WebhookCreate = .{
-        .target_url = target_url,
-        .events = events,
-    };
-    return createWebhook(arena, client, project_id, req);
-}
 
-fn handleDeleteWebhook(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const webhook_id = intParam(params, "webhook_id") orelse return error.MissingParam;
-    try deleteWebhook(arena, client, project_id, webhook_id);
-    return arena.dupe(u8, "true");
-}
-
-fn handleUpdateWebhook(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const project_id = intParam(params, "project_id") orelse return error.MissingParam;
-    const webhook_id = intParam(params, "webhook_id") orelse return error.MissingParam;
-    const events = (try params_mod.stringArrayParam(arena, params, "events")) orelse return error.MissingParam;
-    return updateWebhook(arena, client, project_id, webhook_id, events);
+    if (std.mem.eql(u8, action, "create")) {
+        const target_url = strParam(params, "target_url") orelse return error.MissingParam;
+        const events = try params_mod.stringArrayParam(arena, params, "events");
+        const req: WebhookCreate = .{
+            .target_url = target_url,
+            .events = events,
+        };
+        return createWebhook(arena, client, project_id, req);
+    } else if (std.mem.eql(u8, action, "update")) {
+        const webhook_id = intParam(params, "webhook_id") orelse return error.MissingParam;
+        const events = (try params_mod.stringArrayParam(arena, params, "events")) orelse return error.MissingParam;
+        return updateWebhook(arena, client, project_id, webhook_id, events);
+    } else if (std.mem.eql(u8, action, "delete")) {
+        const webhook_id = intParam(params, "webhook_id") orelse return error.MissingParam;
+        try deleteWebhook(arena, client, project_id, webhook_id);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
 fn handleListWebhookEvents(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
