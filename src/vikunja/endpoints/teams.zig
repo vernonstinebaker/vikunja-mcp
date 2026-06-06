@@ -119,66 +119,20 @@ pub fn removeTeamMember(arena: std.mem.Allocator, client: *Client, team_id: i64,
 
 pub const tools = [_]mcp.Server.Tool{
     .{
-        .name = "vikunja_list_teams",
-        .description = "List all teams",
-        .input_schema = "{}",
-        .handler = handleListTeams,
+        .name = "vikunja_manage_team",
+        .description = "Manage teams: list all, get by ID, create, update, or delete",
+        .input_schema =
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["list","get","create","update","delete"]},"id":{"type":"integer","description":"Team ID (required for get/update/delete)"},"name":{"type":"string"},"description":{"type":"string"},"is_public":{"type":"boolean"}},"required":["action"]}
+        ,
+        .handler = handleManageTeam,
     },
     .{
-        .name = "vikunja_create_team",
-        .description = "Create a new team",
+        .name = "vikunja_manage_team_member",
+        .description = "Manage team members: list, add, or remove",
         .input_schema =
-        \\{"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"}},"required":["name"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["list","add","remove"]},"team_id":{"type":"integer"},"username":{"type":"string","description":"Username (required for add/remove)"},"admin":{"type":"boolean","description":"Set admin status (for add)"}},"required":["action","team_id"]}
         ,
-        .handler = handleCreateTeam,
-    },
-    .{
-        .name = "vikunja_get_team",
-        .description = "Get team details",
-        .input_schema =
-        \\{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}
-        ,
-        .handler = handleGetTeam,
-    },
-    .{
-        .name = "vikunja_delete_team",
-        .description = "Delete a team",
-        .input_schema =
-        \\{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}
-        ,
-        .handler = handleDeleteTeam,
-    },
-    .{
-        .name = "vikunja_list_team_members",
-        .description = "List members of a team from the team details response",
-        .input_schema =
-        \\{"type":"object","properties":{"team_id":{"type":"integer"}},"required":["team_id"]}
-        ,
-        .handler = handleListTeamMembers,
-    },
-    .{
-        .name = "vikunja_add_team_member",
-        .description = "Add a member to a team",
-        .input_schema =
-        \\{"type":"object","properties":{"team_id":{"type":"integer"},"username":{"type":"string"},"admin":{"type":"boolean"}},"required":["team_id","username"]}
-        ,
-        .handler = handleAddTeamMember,
-    },
-    .{
-        .name = "vikunja_update_team",
-        .description = "Update a team's name, description, or visibility",
-        .input_schema =
-        \\{"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"},"description":{"type":"string"},"is_public":{"type":"boolean"}},"required":["id"]}
-        ,
-        .handler = handleUpdateTeam,
-    },
-    .{
-        .name = "vikunja_remove_team_member",
-        .description = "Remove a member from a team",
-        .input_schema =
-        \\{"type":"object","properties":{"team_id":{"type":"integer"},"username":{"type":"string"}},"required":["team_id","username"]}
-        ,
-        .handler = handleRemoveTeamMember,
+        .handler = handleManageTeamMember,
     },
 };
 
@@ -186,67 +140,60 @@ pub const tools = [_]mcp.Server.Tool{
 // Handlers
 // ============================================================================
 
-fn handleListTeams(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    _ = params;
-    return listTeams(arena, client);
+fn handleManageTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
+    if (std.mem.eql(u8, action, "list")) {
+        return listTeams(arena, client);
+    } else if (std.mem.eql(u8, action, "get")) {
+        const id = intParam(params, "id") orelse return error.MissingParam;
+        return getTeam(arena, client, id);
+    } else if (std.mem.eql(u8, action, "create")) {
+        const name = strParam(params, "name") orelse return error.MissingParam;
+        const req: TeamCreate = .{
+            .name = name,
+            .description = strParam(params, "description"),
+        };
+        return createTeam(arena, client, req);
+    } else if (std.mem.eql(u8, action, "update")) {
+        const id = intParam(params, "id") orelse return error.MissingParam;
+        const req: TeamUpdate = .{
+            .name = strParam(params, "name"),
+            .description = strParam(params, "description"),
+            .is_public = boolParam(params, "is_public"),
+        };
+        return updateTeam(arena, client, id, req);
+    } else if (std.mem.eql(u8, action, "delete")) {
+        const id = intParam(params, "id") orelse return error.MissingParam;
+        try deleteTeam(arena, client, id);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
-fn handleCreateTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const name = strParam(params, "name") orelse return error.MissingParam;
-    const req: TeamCreate = .{
-        .name = name,
-        .description = strParam(params, "description"),
-    };
-    return createTeam(arena, client, req);
-}
-
-fn handleGetTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const id = intParam(params, "id") orelse return error.MissingParam;
-    return getTeam(arena, client, id);
-}
-
-fn handleDeleteTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const id = intParam(params, "id") orelse return error.MissingParam;
-    try deleteTeam(arena, client, id);
-    return arena.dupe(u8, "true");
-}
-
-fn handleListTeamMembers(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+fn handleManageTeamMember(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
     const team_id = intParam(params, "team_id") orelse return error.MissingParam;
-    const team = getTeam(arena, client, team_id) catch |err| switch (err) {
-        error.Forbidden => return error.TeamAccessDenied,
-        error.NotFound => return error.NotFound,
-        else => return err,
-    };
-    const parsed = try std.json.parseFromSlice(json.Value, arena, team, .{});
-    if (parsed.value != .object) return error.InvalidResponse;
-    const members = parsed.value.object.get("members") orelse return arena.dupe(u8, "[]");
-    return std.json.Stringify.valueAlloc(arena, members, .{});
-}
-
-fn handleAddTeamMember(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const team_id = intParam(params, "team_id") orelse return error.MissingParam;
-    const username = strParam(params, "username") orelse return error.MissingParam;
-    const admin = boolParam(params, "admin") orelse false;
-    const req: TeamMemberAdd = .{ .username = username, .admin = admin };
-    return addTeamMember(arena, client, team_id, req);
-}
-
-fn handleUpdateTeam(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const id = intParam(params, "id") orelse return error.MissingParam;
-    const req: TeamUpdate = .{
-        .name = strParam(params, "name"),
-        .description = strParam(params, "description"),
-        .is_public = boolParam(params, "is_public"),
-    };
-    return updateTeam(arena, client, id, req);
-}
-
-fn handleRemoveTeamMember(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const team_id = intParam(params, "team_id") orelse return error.MissingParam;
-    const username = strParam(params, "username") orelse return error.MissingParam;
-    try removeTeamMember(arena, client, team_id, username);
-    return arena.dupe(u8, "true");
+    if (std.mem.eql(u8, action, "list")) {
+        const team = getTeam(arena, client, team_id) catch |err| switch (err) {
+            error.Forbidden => return error.TeamAccessDenied,
+            error.NotFound => return error.NotFound,
+            else => return err,
+        };
+        const parsed = try std.json.parseFromSlice(json.Value, arena, team, .{});
+        if (parsed.value != .object) return error.InvalidResponse;
+        const members = parsed.value.object.get("members") orelse return arena.dupe(u8, "[]");
+        return std.json.Stringify.valueAlloc(arena, members, .{});
+    } else if (std.mem.eql(u8, action, "add")) {
+        const username = strParam(params, "username") orelse return error.MissingParam;
+        const admin = boolParam(params, "admin") orelse false;
+        const req: TeamMemberAdd = .{ .username = username, .admin = admin };
+        return addTeamMember(arena, client, team_id, req);
+    } else if (std.mem.eql(u8, action, "remove")) {
+        const username = strParam(params, "username") orelse return error.MissingParam;
+        try removeTeamMember(arena, client, team_id, username);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
 // ============================================================================

@@ -86,26 +86,12 @@ pub const tools = [_]mcp.Server.Tool{
         .handler = handleListUsers,
     },
     .{
-        .name = "vikunja_list_tokens",
-        .description = "List API tokens owned by the current user",
-        .input_schema = "{}",
-        .handler = handleListTokens,
-    },
-    .{
-        .name = "vikunja_create_token",
-        .description = "Create a new API token for the current user. Returns the token value ONCE — save it immediately.",
+        .name = "vikunja_manage_token",
+        .description = "Manage API tokens: list, create, or delete. Created tokens are shown once — save immediately.",
         .input_schema =
-        \\{"type":"object","properties":{"title":{"type":"string","description":"A human-readable name for this token"},"expires_at":{"type":"string","description":"Optional RFC3339 expiry"},"permissions":{"type":"string","description":"Optional JSON-encoded permissions object (advanced)"}},"required":["title"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["list","create","delete"]},"title":{"type":"string","description":"Token title (required for create)"},"expires_at":{"type":"string"},"permissions":{"type":"string"},"token_id":{"type":"integer","description":"Token ID (required for delete)"}},"required":["action"]}
         ,
-        .handler = handleCreateToken,
-    },
-    .{
-        .name = "vikunja_delete_token",
-        .description = "Delete one of the current user's API tokens",
-        .input_schema =
-        \\{"type":"object","properties":{"token_id":{"type":"integer"}},"required":["token_id"]}
-        ,
-        .handler = handleDeleteToken,
+        .handler = handleManageToken,
     },
 };
 
@@ -123,25 +109,24 @@ fn handleListUsers(arena: std.mem.Allocator, client: *Client, params: json.Value
     return listUsers(arena, client, s);
 }
 
-fn handleListTokens(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    _ = params;
-    return listTokens(arena, client);
-}
-
-fn handleCreateToken(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const title = strParam(params, "title") orelse return error.MissingParam;
-    const req: APITokenCreate = .{
-        .title = title,
-        .expires_at = strParam(params, "expires_at"),
-        .permissions = strParam(params, "permissions"),
-    };
-    return createToken(arena, client, req);
-}
-
-fn handleDeleteToken(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const token_id = intParam(params, "token_id") orelse return error.MissingParam;
-    try deleteToken(arena, client, token_id);
-    return arena.dupe(u8, "true");
+fn handleManageToken(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
+    if (std.mem.eql(u8, action, "list")) {
+        return listTokens(arena, client);
+    } else if (std.mem.eql(u8, action, "create")) {
+        const title = strParam(params, "title") orelse return error.MissingParam;
+        const req: APITokenCreate = .{
+            .title = title,
+            .expires_at = strParam(params, "expires_at"),
+            .permissions = strParam(params, "permissions"),
+        };
+        return createToken(arena, client, req);
+    } else if (std.mem.eql(u8, action, "delete")) {
+        const token_id = intParam(params, "token_id") orelse return error.MissingParam;
+        try deleteToken(arena, client, token_id);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
 }
 
 // ============================================================================

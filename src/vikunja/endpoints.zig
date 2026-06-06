@@ -148,16 +148,10 @@ test "all expected project tools exist" {
 
 test "all expected label tools exist" {
     const expected = [_][]const u8{
-        "vikunja_list_labels",
-        "vikunja_get_label",
-        "vikunja_create_label",
-        "vikunja_update_label",
-        "vikunja_delete_label",
+        "vikunja_manage_label",
+        "vikunja_manage_filter",
         "vikunja_add_label_to_task",
-        "vikunja_list_filters",
-        "vikunja_get_filter",
-        "vikunja_create_filter",
-        "vikunja_delete_filter",
+        "vikunja_remove_label_from_task",
     };
     for (expected) |name| {
         if (findTool(name) == null) return error.TestUnexpectedResult;
@@ -166,12 +160,8 @@ test "all expected label tools exist" {
 
 test "all expected team tools exist" {
     const expected = [_][]const u8{
-        "vikunja_list_teams",
-        "vikunja_create_team",
-        "vikunja_get_team",
-        "vikunja_delete_team",
-        "vikunja_list_team_members",
-        "vikunja_add_team_member",
+        "vikunja_manage_team",
+        "vikunja_manage_team_member",
     };
     for (expected) |name| {
         if (findTool(name) == null) return error.TestUnexpectedResult;
@@ -197,9 +187,7 @@ test "all expected misc tools exist" {
     const expected = [_][]const u8{
         "vikunja_get_info",
         "vikunja_list_users",
-        "vikunja_list_tokens",
-        "vikunja_create_token",
-        "vikunja_delete_token",
+        "vikunja_manage_token",
     };
     for (expected) |name| {
         if (findTool(name) == null) return error.TestUnexpectedResult;

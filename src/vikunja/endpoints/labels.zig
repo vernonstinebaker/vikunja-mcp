@@ -242,42 +242,20 @@ pub fn deleteFilter(arena: std.mem.Allocator, client: *Client, id: i64) !void {
 
 pub const tools = [_]mcp.Server.Tool{
     .{
-        .name = "vikunja_list_labels",
-        .description = "List all labels",
-        .input_schema = "{}",
-        .handler = handleListLabels,
+        .name = "vikunja_manage_label",
+        .description = "Manage labels: list all, get by ID, create, update, or delete",
+        .input_schema =
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["list","get","create","update","delete"]},"id":{"type":"integer","description":"Label ID (required for get/update/delete)"},"title":{"type":"string"},"description":{"type":"string"},"hex_color":{"type":"string","description":"Hex color e.g. #ff0000"}},"required":["action"]}
+        ,
+        .handler = handleManageLabel,
     },
     .{
-        .name = "vikunja_get_label",
-        .description = "Get a single label by ID",
+        .name = "vikunja_manage_filter",
+        .description = "Manage saved filters: list all, get by ID, create, or delete. Falls back to pseudo-project discovery when needed.",
         .input_schema =
-        \\{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}
+        \\{"type":"object","properties":{"action":{"type":"string","enum":["list","get","create","delete"]},"id":{"type":"integer","description":"Filter ID (required for get/delete)"},"title":{"type":"string","description":"Title (required for create)"},"description":{"type":"string"},"filters":{"type":"object","description":"Filter query object"}},"required":["action"]}
         ,
-        .handler = handleGetLabel,
-    },
-    .{
-        .name = "vikunja_create_label",
-        .description = "Create a new label",
-        .input_schema =
-        \\{"type":"object","properties":{"title":{"type":"string"},"description":{"type":"string"},"hex_color":{"type":"string","description":"Hex color e.g. #ff0000"}},"required":["title"]}
-        ,
-        .handler = handleCreateLabel,
-    },
-    .{
-        .name = "vikunja_update_label",
-        .description = "Update an existing label. Only the supplied fields will be changed.",
-        .input_schema =
-        \\{"type":"object","properties":{"id":{"type":"integer"},"title":{"type":"string"},"description":{"type":"string"},"hex_color":{"type":"string","description":"Hex color e.g. #ff0000"}},"required":["id"]}
-        ,
-        .handler = handleUpdateLabel,
-    },
-    .{
-        .name = "vikunja_delete_label",
-        .description = "Delete a label",
-        .input_schema =
-        \\{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}
-        ,
-        .handler = handleDeleteLabel,
+        .handler = handleManageFilter,
     },
     .{
         .name = "vikunja_add_label_to_task",
@@ -295,92 +273,96 @@ pub const tools = [_]mcp.Server.Tool{
         ,
         .handler = handleRemoveLabelFromTask,
     },
-    .{
-        .name = "vikunja_list_filters",
-        .description = "List saved filters. Falls back to saved-filter pseudo-project discovery when needed.",
-        .input_schema = "{}",
-        .handler = handleListFilters,
-    },
-    .{
-        .name = "vikunja_get_filter",
-        .description = "Get a saved filter by ID",
-        .input_schema =
-        \\{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}
-        ,
-        .handler = handleGetFilter,
-    },
-    .{
-        .name = "vikunja_create_filter",
-        .description = "Create a saved filter. The filters object can include sort_by/order_by (arrays of field names), filter (Vikunja filter expression), filter_include_nulls, and s (search).",
-        .input_schema =
-        \\{"type":"object","properties":{"title":{"type":"string"},"description":{"type":"string"},"filters":{"type":"object","description":"{\"sort_by\":[\"priority\"],\"order_by\":[\"desc\"],\"filter\":\"done = false\", \"filter_include_nulls\":true, \"s\":\"search term\"}"}},"required":["title"]}
-        ,
-        .handler = handleCreateFilter,
-    },
-    .{
-        .name = "vikunja_delete_filter",
-        .description = "Delete a saved filter",
-        .input_schema =
-        \\{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}
-        ,
-        .handler = handleDeleteFilter,
-    },
 };
 
 // ============================================================================
 // Handlers
 // ============================================================================
 
-fn handleListLabels(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    _ = params;
-    return listLabels(arena, client);
-}
-
-fn handleGetLabel(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const id = intParam(params, "id") orelse return error.MissingParam;
-    return getLabel(arena, client, id);
-}
-
-fn handleUpdateLabel(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const id = intParam(params, "id") orelse return error.MissingParam;
-    const req: LabelUpdate = .{
-        .title = strParam(params, "title"),
-        .description = strParam(params, "description"),
-        .hex_color = strParam(params, "hex_color"),
-    };
-    return updateLabel(arena, client, id, req);
-}
-
-fn handleCreateFilter(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const title = strParam(params, "title") orelse return error.MissingParam;
-
-    // The `filters` field can be an object (LLM-friendly) or a JSON string
-    // (the underlying API uses an object directly, but LLMs sometimes stringify).
-    var fq: ?FilterQuery = null;
-    if (params.object.get("filters")) |raw| {
-        fq = switch (raw) {
-            .string => |s| blk: {
-                const parsed = try std.json.parseFromSlice(json.Value, arena, s, .{});
-                break :blk filterQueryFromValue(arena, parsed.value);
-            },
-            .object => filterQueryFromValue(arena, raw),
-            else => null,
+fn handleManageLabel(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
+    if (std.mem.eql(u8, action, "list")) {
+        return listLabels(arena, client);
+    } else if (std.mem.eql(u8, action, "get")) {
+        const id = intParam(params, "id") orelse return error.MissingParam;
+        return getLabel(arena, client, id);
+    } else if (std.mem.eql(u8, action, "create")) {
+        const title = strParam(params, "title") orelse return error.MissingParam;
+        const req: LabelCreate = .{
+            .title = title,
+            .hex_color = strParam(params, "hex_color"),
+            .description = strParam(params, "description"),
         };
+        return createLabel(arena, client, req);
+    } else if (std.mem.eql(u8, action, "update")) {
+        const id = intParam(params, "id") orelse return error.MissingParam;
+        const req: LabelUpdate = .{
+            .title = strParam(params, "title"),
+            .description = strParam(params, "description"),
+            .hex_color = strParam(params, "hex_color"),
+        };
+        return updateLabel(arena, client, id, req);
+    } else if (std.mem.eql(u8, action, "delete")) {
+        const id = intParam(params, "id") orelse return error.MissingParam;
+        try deleteLabel(arena, client, id);
+        return arena.dupe(u8, "true");
     }
+    return error.InvalidParam;
+}
 
-    const req: FilterCreate = .{
-        .title = title,
-        .description = strParam(params, "description"),
-        .filters = fq,
-    };
-    return createFilter(arena, client, req);
+fn handleManageFilter(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const action = strParam(params, "action") orelse return error.MissingParam;
+    if (std.mem.eql(u8, action, "list")) {
+        return listFilters(arena, client);
+    } else if (std.mem.eql(u8, action, "get")) {
+        const id = intParam(params, "id") orelse return error.MissingParam;
+        return getFilter(arena, client, id);
+    } else if (std.mem.eql(u8, action, "create")) {
+        const title = strParam(params, "title") orelse return error.MissingParam;
+
+        var fq: ?FilterQuery = null;
+        if (params.object.get("filters")) |raw| {
+            fq = switch (raw) {
+                .string => |s| blk: {
+                    const parsed = try std.json.parseFromSlice(json.Value, arena, s, .{});
+                    break :blk filterQueryFromValue(arena, parsed.value);
+                },
+                .object => filterQueryFromValue(arena, raw),
+                else => null,
+            };
+        }
+
+        const req: FilterCreate = .{
+            .title = title,
+            .description = strParam(params, "description"),
+            .filters = fq,
+        };
+        return createFilter(arena, client, req);
+    } else if (std.mem.eql(u8, action, "delete")) {
+        const id = intParam(params, "id") orelse return error.MissingParam;
+        try deleteFilter(arena, client, id);
+        return arena.dupe(u8, "true");
+    }
+    return error.InvalidParam;
+}
+
+fn handleAddLabelToTask(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const label_id = intParam(params, "label_id") orelse return error.MissingParam;
+    return addLabelToTask(arena, client, task_id, label_id);
+}
+
+fn handleRemoveLabelFromTask(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
+    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
+    const label_id = intParam(params, "label_id") orelse return error.MissingParam;
+    try removeLabelFromTask(arena, client, task_id, label_id);
+    return arena.dupe(u8, "true");
 }
 
 fn filterQueryFromValue(arena: std.mem.Allocator, val: json.Value) ?FilterQuery {
     if (val != .object) return null;
     const o = val.object;
 
-    // sort_by / order_by: arrays of strings
     var sort_by: ?[][]const u8 = null;
     var order_by: ?[][]const u8 = null;
     if (o.get("sort_by")) |v| {
@@ -414,51 +396,6 @@ fn filterQueryFromValue(arena: std.mem.Allocator, val: json.Value) ?FilterQuery 
         },
         .s = if (o.get("s")) |v| if (v == .string) v.string else null else null,
     };
-}
-
-fn handleCreateLabel(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const title = strParam(params, "title") orelse return error.MissingParam;
-    const req: LabelCreate = .{
-        .title = title,
-        .hex_color = strParam(params, "hex_color"),
-        .description = strParam(params, "description"),
-    };
-    return createLabel(arena, client, req);
-}
-
-fn handleDeleteLabel(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const id = intParam(params, "id") orelse return error.MissingParam;
-    try deleteLabel(arena, client, id);
-    return arena.dupe(u8, "true");
-}
-
-fn handleAddLabelToTask(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const label_id = intParam(params, "label_id") orelse return error.MissingParam;
-    return addLabelToTask(arena, client, task_id, label_id);
-}
-
-fn handleGetFilter(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const id = intParam(params, "id") orelse return error.MissingParam;
-    return getFilter(arena, client, id);
-}
-
-fn handleListFilters(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    _ = params;
-    return listFilters(arena, client);
-}
-
-fn handleRemoveLabelFromTask(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const task_id = intParam(params, "task_id") orelse return error.MissingParam;
-    const label_id = intParam(params, "label_id") orelse return error.MissingParam;
-    try removeLabelFromTask(arena, client, task_id, label_id);
-    return arena.dupe(u8, "true");
-}
-
-fn handleDeleteFilter(arena: std.mem.Allocator, client: *Client, params: json.Value) ![]const u8 {
-    const id = intParam(params, "id") orelse return error.MissingParam;
-    try deleteFilter(arena, client, id);
-    return arena.dupe(u8, "true");
 }
 
 // ============================================================================
