@@ -345,9 +345,9 @@ pub fn describeProject(arena: std.mem.Allocator, client: *Client, project_id: i6
             const tasks_body = try client.get(arena, path);
             try formatKanbanBuckets(w, tasks_body);
         } else {
-            // For non-kanban views, fetch the count via the count endpoint
+            // For non-kanban views, fetch tasks via the list endpoint
             var path_buf: [64]u8 = undefined;
-            const path = try std.fmt.bufPrint(&path_buf, "/tasks/all?project_id={}", .{project_id});
+            const path = try std.fmt.bufPrint(&path_buf, "/tasks?project_id={}", .{project_id});
             const body = try client.get(arena, path);
             const count = countTasksInResponse(arena, body);
             try w.print("    {d} task{s} (flat list)\n", .{ count, if (count == 1) "" else "s" });
