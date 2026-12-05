@@ -20,32 +20,21 @@ A Model Context Protocol (MCP) server for [Vikunja](https://vikunja.io/), writte
 zig build
 ```
 
-The project supports three primary deployment targets in this environment:
-
-- **vdsmini / localhost** (macOS arm64) — native binary installed to `~/bin`
-- **radxa** (aarch64-linux-musl)
-- **orangepi** (riscv64-linux-musl)
-
-By default the helper script deploys to **all three** with no single host favored:
+Build a release binary for your target platform with Zig's cross-compilation support (macOS arm64/x86_64, Linux aarch64/x86_64/riscv64, and others).
 
 ```bash
-# Deploy everywhere (recommended default)
-bash build-and-deploy.sh
-
-# Deploy only to the two remotes
-DEPLOY_TARGETS=radxa,orangepi bash build-and-deploy.sh
-
-# Custom remote bin directory (use absolute paths on remotes)
-DEPLOY_BIN_DIR=/home/vds/bin bash build-and-deploy.sh
+zig build -Doptimize=ReleaseSafe
+# or cross-compile, for example:
+# zig build -Doptimize=ReleaseSafe -Dtarget=aarch64-linux-musl
 ```
 
-See `build-and-deploy.sh` for all supported environment variables.
+Install the resulting binary somewhere on your `PATH`.
 
 ## Running (local development)
 
 ```bash
-export VIKUNJA_URL="https://plan.agility.plus"
-export VIKUNJA_TOKEN="tk_..."
+export VIKUNJA_URL="https://your-vikunja.example"
+export VIKUNJA_TOKEN="your-token"
 
 ./zig-out/bin/vikunja-mcp
 ```
@@ -183,6 +172,6 @@ vikunja-mcp/
     └── runtime.zig              # Mock-server integration tests
 ```
 
-## License
+## License and support
 
-MIT
+This project is licensed under the MIT License (see LICENSE). The software is provided "as is", without warranty of any kind, including merchantability or fitness for a particular purpose. There is no guarantee of ongoing development, maintenance, or support.
